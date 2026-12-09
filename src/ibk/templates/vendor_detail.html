@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+
+{% block title %}{{ vendor.name }} - {{ client.name }}{% endblock %}
+
+{% block content %}
+<p><a href="/clients/{{ client.id }}/vendors">&larr; Vendors</a></p>
+
+<h1>
+    {{ vendor.name }}
+    {% if vendor.archived %}<small>(archived)</small>{% endif %}
+</h1>
+
+{% if error %}
+<p role="alert" class="error">{{ error }}</p>
+{% endif %}
+
+<section>
+    <h2>Details</h2>
+    <form method="post" action="/clients/{{ client.id }}/vendors/{{ vendor.id }}">
+        <div class="grid">
+            <label>Name
+                <input name="name" value="{{ vendor.name }}" required maxlength="120">
+            </label>
+            <label>Default expense account
+                <select name="default_expense_account_id">
+                    <option value="">None</option>
+                    {% for expense in expense_accounts %}
+                    <option value="{{ expense.id }}" {% if expense.id == vendor.default_expense_account_id %}selected{% endif %}>{{ expense.name }}{% if expense.archived %} (archived){% endif %}</option>
+                    {% endfor %}
+                </select>
+            </label>
+        </div>
+        <button type="submit">Save vendor</button>
+    </form>
+    <form method="post" action="/clients/{{ client.id }}/vendors/{{ vendor.id }}/{{ 'restore' if vendor.archived else 'archive' }}">
+        <button type="submit" class="secondary outline">{{ 'Restore vendor' if vendor.archived else 'Archive vendor' }}</button>
+    </form>
+</section>
+
+<section>
+    <h2>Aliases</h2>
+    <p><small>Text that identifies this vendor on statements, for example <code>SQ *JOES PIZZA</code>. Matching ignores case and extra spaces. Each alias can belong to only one vendor per client.</small></p>
+    {% if aliases %}
+    <table>
+        <thead>
+            <tr>
+                <th>Alias</th>
+                <th></th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for alias in aliases %}
+            <tr>
+                <td><code>{{ alias.alias }}</code></td>
+                <td class="actions">
+                    <form method="post" action="/clients/{{ client.id }}/vendors/{{ vendor.id }}/aliases/{{ alias.id }}/delete">
+                        <button type="submit" class="secondary outline">Remove</button>
+                    </form>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+    <p>No aliases yet.</p>
+    {% endif %}
+
+    <article>
+        <h3>Add alias</h3>
+        <form method="post" action="/clients/{{ client.id }}/vendors/{{ vendor.id }}/aliases">
+            <label>Alias
+                <input name="alias" required maxlength="100" placeholder="e.g. SQ *JOES PIZZA">
+            </label>
+            <button type="submit">Add alias</button>
+        </form>
+    </article>
+</section>
+{% endblock %}

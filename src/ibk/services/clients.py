@@ -113,7 +113,7 @@ def get_client(conn: sqlite3.Connection, client_id: int) -> Client:
 
 
 def create_client(conn: sqlite3.Connection, name: str, date_input_format: str = "auto") -> int:
-    name = _clean_name(name, "Client name")
+    name = clean_name(name, "Client name")
     date_input_format = _clean_date_input_format(date_input_format)
     _check_unique(conn, "clients", name)
 
@@ -134,7 +134,7 @@ def update_client(
     conn: sqlite3.Connection, client_id: int, name: str, date_input_format: str
 ) -> None:
     get_client(conn, client_id)
-    name = _clean_name(name, "Client name")
+    name = clean_name(name, "Client name")
     date_input_format = _clean_date_input_format(date_input_format)
     _check_unique(conn, "clients", name, exclude_id=client_id)
 
@@ -229,7 +229,7 @@ def list_expense_accounts(
 
 def create_expense_account(conn: sqlite3.Connection, client_id: int, name: str) -> int:
     get_client(conn, client_id)
-    name = _clean_name(name, "Expense account name")
+    name = clean_name(name, "Expense account name")
     _check_unique(conn, "expense_accounts", name, client_id=client_id)
 
     with conn:
@@ -244,7 +244,7 @@ def update_expense_account(
     conn: sqlite3.Connection, client_id: int, expense_account_id: int, name: str
 ) -> None:
     _require(conn, "expense_accounts", expense_account_id, client_id)
-    name = _clean_name(name, "Expense account name")
+    name = clean_name(name, "Expense account name")
     _check_unique(
         conn,
         "expense_accounts",
@@ -266,7 +266,7 @@ def set_expense_account_archived(
     _set_archived(conn, "expense_accounts", expense_account_id, client_id, archived)
 
 
-def _clean_name(value: str, label: str) -> str:
+def clean_name(value: str, label: str) -> str:
     value = value.strip()
     if not value:
         raise ValidationError(f"{label} is required.")
@@ -284,7 +284,7 @@ def _clean_date_input_format(value: str) -> str:
 def _clean_account_fields(
     name: str, account_type: str, currency: str, last4: str
 ) -> tuple[str, str, str, str]:
-    name = _clean_name(name, "Account name")
+    name = clean_name(name, "Account name")
     if account_type not in ACCOUNT_TYPES:
         raise ValidationError("Account type must be Bank or Credit.")
 

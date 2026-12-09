@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+
+{% block title %}Vendors - {{ client.name }}{% endblock %}
+
+{% block content %}
+<p><a href="/clients/{{ client.id }}">&larr; {{ client.name }}</a></p>
+
+<h1>Vendors</h1>
+
+{% if error %}
+<p role="alert" class="error">{{ error }}</p>
+{% endif %}
+
+<p>
+    {% if show_archived %}
+    <a href="/clients/{{ client.id }}/vendors">Hide archived</a>
+    {% else %}
+    <a href="/clients/{{ client.id }}/vendors?show_archived=1">Show archived</a>
+    {% endif %}
+</p>
+
+{% if vendors %}
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Default expense account</th>
+            <th>Status</th>
+            <th></th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for vendor in vendors %}
+        <tr>
+            <td>{{ vendor.name }}</td>
+            <td>{{ vendor.default_expense_account_name or "None" }}</td>
+            <td>{% if vendor.archived %}Archived{% else %}Active{% endif %}</td>
+            <td><a href="/clients/{{ client.id }}/vendors/{{ vendor.id }}">Open</a></td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% else %}
+<p>No vendors yet. Add one below.</p>
+{% endif %}
+
+<article>
+    <h2>Add vendor</h2>
+    <form method="post" action="/clients/{{ client.id }}/vendors">
+        <div class="grid">
+            <label>Name
+                <input name="name" value="{{ form.name }}" required maxlength="120">
+            </label>
+            <label>Default expense account
+                <select name="default_expense_account_id">
+                    <option value="">None</option>
+                    {% for expense in expense_accounts %}
+                    <option value="{{ expense.id }}" {% if form.default_expense_account_id == expense.id|string %}selected{% endif %}>{{ expense.name }}</option>
+                    {% endfor %}
+                </select>
+            </label>
+        </div>
+        <button type="submit">Add vendor</button>
+    </form>
+    <p><small>Aliases (the text that appears on statements) are added on the vendor's page.</small></p>
+</article>
+{% endblock %}

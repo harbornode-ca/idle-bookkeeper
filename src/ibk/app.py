@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from ibk import __version__
 from ibk.config import Config
 from ibk.db import connect, migrate
-from ibk.routers import clients
+from ibk.routers import clients, vendors
 from ibk.services.clients import NotFoundError
 from ibk.templating import PACKAGE_DIR, templates
 
@@ -31,6 +31,7 @@ def create_app(config: Config) -> FastAPI:
     app.state.config = config
     app.mount("/static", StaticFiles(directory=PACKAGE_DIR / "static"), name="static")
     app.include_router(clients.router)
+    app.include_router(vendors.router)
 
     @app.get("/", response_class=HTMLResponse)
     async def home(request: Request) -> HTMLResponse:

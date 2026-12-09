@@ -4,7 +4,7 @@ IBK takes client bank statements and cheque images, matches each transaction to 
 
 ## Status
 
-Version 0.0.3. Milestones M1 (foundation) and M2 (clients, accounts, expense accounts) are complete. The web app lets you manage clients, their bank and credit accounts, and their expense accounts at `http://127.0.0.1:8888/clients`. See `project-overview.md` for progress and `version-history.md` for changes.
+Version 0.0.4. Milestones M1 (foundation), M2 (clients, accounts, expense accounts), and M3 (vendors and aliases) are complete. The web app at `http://127.0.0.1:8888/clients` lets you manage clients, their bank and credit accounts, their expense accounts, and each client's vendors and aliases. See `project-overview.md` for progress and `version-history.md` for changes.
 
 ## Planned Features (0.1.0)
 
