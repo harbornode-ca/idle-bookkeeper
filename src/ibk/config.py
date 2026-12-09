@@ -10,6 +10,7 @@ DEFAULT_DATE_FORMAT = "YYYY-MM-DD"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8888
 DEFAULT_API_ENDPOINT = "https://openrouter.ai/api/v1"
+DEFAULT_MAX_UPLOAD_MB = 50
 
 _MISSING = object()
 
@@ -25,6 +26,7 @@ class Config:
     date_format: str = DEFAULT_DATE_FORMAT
     host: str = DEFAULT_HOST
     port: int = DEFAULT_PORT
+    max_upload_mb: int = DEFAULT_MAX_UPLOAD_MB
     openai_compatible: bool = True
     anthropic_compatible: bool = False
     api_endpoint: str = DEFAULT_API_ENDPOINT
@@ -68,12 +70,17 @@ def load_config(path: Path) -> Config:
     if not 1 <= port <= 65535:
         raise ConfigError("general.port must be between 1 and 65535")
 
+    max_upload_mb = _read(general, "max-upload-mb", int, DEFAULT_MAX_UPLOAD_MB)
+    if not 1 <= max_upload_mb <= 500:
+        raise ConfigError("general.max-upload-mb must be between 1 and 500")
+
     return Config(
         database_dir=database_dir,
         upload_dir=upload_dir,
         date_format=date_format,
         host=host,
         port=port,
+        max_upload_mb=max_upload_mb,
         openai_compatible=_read(general, "openai-compatible", bool, True),
         anthropic_compatible=_read(general, "anthropic-compatible", bool, False),
         api_endpoint=_read(general, "api-endpoint", str, DEFAULT_API_ENDPOINT),

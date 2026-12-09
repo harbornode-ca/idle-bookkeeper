@@ -8,6 +8,7 @@ date-format = "YYYY-MM-DD"        # or "DD-MM-YYYY"
 
 host = "127.0.0.1"
 port = 8888
+max-upload-mb = 50
 
 openai-compatible = true
 # anthropic-compatible = false

@@ -4,7 +4,7 @@ IBK takes client bank statements and cheque images, matches each transaction to 
 
 ## Status
 
-Version 0.0.4. Milestones M1 (foundation), M2 (clients, accounts, expense accounts), and M3 (vendors and aliases) are complete. The web app at `http://127.0.0.1:8888/clients` lets you manage clients, their bank and credit accounts, their expense accounts, and each client's vendors and aliases. See `project-overview.md` for progress and `version-history.md` for changes.
+Version 0.0.5. Milestones M1 to M4 are complete: the foundation, clients with accounts and expense accounts, vendors with aliases, and statement uploads with a background job queue. The web app at `http://127.0.0.1:8888/clients` covers all of these. Statements are stored and queued but not yet read; text and OCR extraction arrive in M5. See `project-overview.md` for progress and `version-history.md` for changes.
 
 ## Planned Features (0.1.0)
 
@@ -56,6 +56,7 @@ Settings live in `config.toml` (never committed). See `config.example.toml`.
 | `date-format` | `YYYY-MM-DD` | Export date format: `YYYY-MM-DD` or `DD-MM-YYYY` |
 | `host` | `127.0.0.1` | Address the web server binds to |
 | `port` | `8888` | Port the web server listens on |
+| `max-upload-mb` | `50` | Largest accepted upload, in MB (1–500) |
 | `openai-compatible` | `true` | Use the OpenAI-compatible API client |
 | `anthropic-compatible` | `false` | Reserved for future use |
 | `api-endpoint` | `https://openrouter.ai/api/v1` | API base URL |

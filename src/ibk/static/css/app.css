@@ -25,3 +25,34 @@ td.actions form {
 td.actions form button {
     margin-bottom: 0;
 }
+
+.dropzone {
+    border: 2px dashed var(--pico-muted-border-color);
+    border-radius: var(--pico-border-radius);
+    padding: 2rem 1rem;
+    text-align: center;
+    cursor: pointer;
+    margin-bottom: 1rem;
+}
+
+.dropzone.dragging {
+    border-color: var(--pico-primary);
+    background: var(--pico-primary-background);
+}
+
+.upload-results .result-ok {
+    color: var(--pico-ins-color);
+}
+
+.upload-results .result-error {
+    color: var(--pico-del-color);
+}
+
+.status-failed {
+    color: var(--pico-del-color);
+    font-weight: 600;
+}
+
+.status-ready_for_extraction {
+    color: var(--pico-ins-color);
+}

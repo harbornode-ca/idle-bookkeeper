@@ -1,0 +1,38 @@
+<div id="statement-table"
+     {% if polling %}hx-get="/clients/{{ client.id }}/statements/table" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+    {% if statements %}
+    <table>
+        <thead>
+            <tr>
+                <th>File</th>
+                <th>Account</th>
+                <th>Uploaded</th>
+                <th>Status</th>
+                <th></th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for statement in statements %}
+            <tr>
+                <td>{{ statement.original_filename }}</td>
+                <td>{{ statement.account_name }}</td>
+                <td>{{ statement.created_at }}</td>
+                <td>
+                    <span class="status status-{{ statement.status }}">{{ status_labels[statement.status] }}</span>
+                    {% if statement.error %}<br><small class="error">{{ statement.error }}</small>{% endif %}
+                </td>
+                <td class="actions">
+                    {% if statement.status == "failed" %}
+                    <form method="post" action="/clients/{{ client.id }}/statements/{{ statement.id }}/retry">
+                        <button type="submit" class="secondary outline">Retry</button>
+                    </form>
+                    {% endif %}
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+    <p>No statements uploaded yet.</p>
+    {% endif %}
+</div>

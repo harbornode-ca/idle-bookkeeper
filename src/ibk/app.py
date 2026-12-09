@@ -10,12 +10,13 @@ from fastapi.staticfiles import StaticFiles
 from ibk import __version__
 from ibk.config import Config
 from ibk.db import connect, migrate
-from ibk.routers import clients, vendors
+from ibk.routers import clients, statements, vendors
 from ibk.services.clients import NotFoundError
 from ibk.templating import PACKAGE_DIR, templates
+from ibk.worker import JobWorker, recover_jobs
 
 
-def create_app(config: Config) -> FastAPI:
+def create_app(config: Config, *, start_worker: bool = True) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         config.database_dir.mkdir(parents=True, exist_ok=True)
@@ -23,15 +24,25 @@ def create_app(config: Config) -> FastAPI:
         connection = connect(config.database_path)
         try:
             migrate(connection)
+            recover_jobs(connection)
         finally:
             connection.close()
-        yield
+
+        worker = JobWorker(config.database_path, config.upload_dir)
+        app.state.worker = worker
+        if start_worker:
+            worker.start()
+        try:
+            yield
+        finally:
+            worker.stop()
 
     app = FastAPI(title="IBK", version=__version__, lifespan=lifespan)
     app.state.config = config
     app.mount("/static", StaticFiles(directory=PACKAGE_DIR / "static"), name="static")
     app.include_router(clients.router)
     app.include_router(vendors.router)
+    app.include_router(statements.router)
 
     @app.get("/", response_class=HTMLResponse)
     async def home(request: Request) -> HTMLResponse:

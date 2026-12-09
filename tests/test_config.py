@@ -63,6 +63,23 @@ embedding-model = "embed"
     assert config.embedding_model == "embed"
 
 
+def test_max_upload_defaults_to_50_mb(tmp_path):
+    path = write_config(tmp_path, MINIMAL.format(db="/db", uploads="/up"))
+
+    assert load_config(path).max_upload_mb == 50
+
+
+@pytest.mark.parametrize("value", [0, 501])
+def test_max_upload_out_of_range_is_an_error(tmp_path, value):
+    path = write_config(
+        tmp_path,
+        MINIMAL.format(db="/db", uploads="/up") + f"max-upload-mb = {value}\n",
+    )
+
+    with pytest.raises(ConfigError, match="max-upload-mb must be between 1 and 500"):
+        load_config(path)
+
+
 def test_expands_user_home_in_paths(tmp_path):
     path = write_config(tmp_path, MINIMAL.format(db="~/ibk-db", uploads="~/ibk-up"))
 
