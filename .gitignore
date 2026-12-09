@@ -1,0 +1,28 @@
+# Project documents (kept local)
+project-outline.md
+project-overview.md
+feedback.md
+version-history.md
+testing/
+
+# Secrets and runtime data
+config.toml
+*.db
+*.sqlite3
+uploads/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+dist/
+build/
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store

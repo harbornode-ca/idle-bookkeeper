@@ -1,0 +1,78 @@
+# AGENTS.md
+
+## Project
+
+**IBK (Idle Bookkeeper)**: takes client bank statements and cheque images, matches transactions to vendors and expense accounts, and exports them to CSV and, in later phases, QuickBooks Desktop and QuickBooks Online.
+
+- Users: single user with no login in 0.x. Multi-user with login and roles is planned for 1.0.
+- Clients are Canadian. Default currency is CAD.
+
+## Stack
+
+- Language: Python, managed with uv
+- Web: FastAPI with Jinja2 templates, HTMX for partial updates
+- Database: SQLite with migrations
+- Config: TOML (`config.toml`)
+- OCR and matching: OpenAI-compatible API via OpenRouter (vision OCR, embeddings)
+- Packaging: Docker image built by GitHub Actions and published to GitHub Container Registry
+- QuickBooks Desktop: 2024 Accountant Edition, Windows SDK (qbXML, Web Connector), IIF as fallback export
+
+## Key Rules
+
+- **Acc Type** is `Bank` or `Credit` (credit card or line of credit).
+- **Export rows:** bank payments and credit purchases/credits. Bank deposits and card/line-of-credit payments are excluded as transfers.
+- **Amount sign:** bank payments export positive. Credit rows are multiplied by -1, so purchases are negative and refunds positive.
+- **CSV columns:** `Date, Vendor, Exp Acc, Acc Type, Amount, Currency`
+- **Date format** comes from `date-format` in `config.toml`: `YYYY-MM-DD` (default) or `DD-MM-YYYY`.
+- **Expense accounts** are per client, seeded from CRA T2125 categories and editable.
+- **Currency** defaults to CAD, is read from the document when present, and can be overridden per statement.
+- **Cheques** can be single or several per page. Each cheque becomes one transaction.
+- Never commit real config files, uploads, or databases. `testing/` holds the test database and dev config.
+
+## Project Files
+
+- `README.md`: app overview, functionality, and implementation
+- `project-overview.md`: overview for humans and AI covering code, implementation, and progress
+- `project-outline.md`: original project outline
+- `feedback.md`: user feedback
+- `version-history.md`: change history by version
+- `testing/`: test database and development config
+- `.gitignore`: must include `project-outline.md`, `project-overview.md`, `feedback.md`, `version-history.md`, and `testing/`
+
+## Versioning
+
+`MAJOR.MINOR.PATCH` (for example, 1.0.2). The version lives in `pyproject.toml`, and `version-history.md` is updated with each release.
+
+## Phases
+
+1. **0.1.0:** core app (clients, vendors, expense accounts, upload, OCR, matching, CSV export)
+2. **0.2.0:** QuickBooks Desktop import (qbXML read queries, IIF fallback). First GitHub remote push at the end of this phase.
+3. **0.3.0:** two-way QuickBooks Desktop sync
+4. **0.4.0:** QuickBooks Online API
+5. **Refinement and 1.0:** feedback-driven changes, then multi-user with login
+
+## Workflow
+
+Every change follows four steps, in order:
+
+1. **Plan:** state what will change and why, and check it against this file and `project-outline.md`.
+2. **Implement:** make the smallest change that meets the plan, matching the existing structure, naming, and style.
+3. **Test:** run the test suite (`pytest` via uv) and add or update tests for the change. Don't move on while tests fail.
+4. **Review:** check the diff for correctness, security (especially secrets and uploaded files), and consistency with the rules above. Fix issues before finishing.
+
+## Documentation
+
+Documentation is updated after every change, in the same work session:
+
+- `README.md` when functionality, setup, or configuration changes
+- `project-overview.md` when code structure or progress changes
+- `version-history.md` for every user-visible change, under the current version
+- `config.toml` sample in the README when config options change
+
+A change isn't done until its documentation is updated.
+
+## Questions and Research
+
+- If unsure about requirements, behaviour, or a technical choice, ask the user before proceeding rather than guessing.
+- Suggestions are welcome. Point out risks, better approaches, or gaps in the outline, and let the user decide.
+- Web search is available for research, such as checking library versions, QuickBooks SDK details, OpenRouter model IDs, and CRA categories. Verify facts that may have changed rather than relying on memory.
