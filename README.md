@@ -4,7 +4,7 @@ IBK takes client bank statements and cheque images, matches each transaction to 
 
 ## Status
 
-Version 0.0.1 (scaffold). Milestone M1 (foundation) is complete in the unreleased 0.1.0 work: the CLI, configuration, database migrations, and base web layout. See `project-overview.md` for progress and `version-history.md` for changes.
+Version 0.0.2. Milestone M1 (foundation) is complete: the CLI, configuration, database migrations, and base web layout. See `project-overview.md` for progress and `version-history.md` for changes.
 
 ## Planned Features (0.1.0)
 

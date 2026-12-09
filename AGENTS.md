@@ -46,7 +46,10 @@
 
 ## Versioning
 
-`MAJOR.MINOR.PATCH` (for example, 1.0.2). The version lives in `pyproject.toml`, and `version-history.md` is updated with each release.
+`MAJOR.MINOR.PATCH` (for example, 1.0.2). The version lives in `pyproject.toml` and `src/ibk/__init__.py`, and both must match.
+
+- Every completed milestone bumps the patch version by 1 (for example, 0.0.2 → 0.0.3), in the same commit as the milestone.
+- `version-history.md` gets a heading for each version, with the milestone's changes under it.
 
 ## Phases
 
