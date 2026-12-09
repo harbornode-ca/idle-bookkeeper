@@ -3,7 +3,10 @@
 {% block title %}Statements - {{ client.name }}{% endblock %}
 
 {% block content %}
-<p><a href="/clients/{{ client.id }}">&larr; {{ client.name }}</a></p>
+<p><a href="/clients">&larr; All clients</a> / {{ client.name }}</p>
+
+{% set section = "statements" %}
+{% include "_client_nav.html" %}
 
 <h1>Statements</h1>
 
@@ -21,12 +24,14 @@
 </ul>
 {% endif %}
 
-<article>
-    <h2>Upload statements or cheques</h2>
-    {% if accounts %}
+<article id="upload">
+    <h2>Upload statements and cheques</h2>
+    {% if not accounts %}
+    <p class="notice">This client has no active account yet. <a href="/clients/{{ client.id }}#accounts">Add an account</a> before uploading.</p>
+    {% endif %}
     <form method="post" action="/clients/{{ client.id }}/statements" enctype="multipart/form-data" class="upload-form">
         <label>Account
-            <select name="account_id" required>
+            <select name="account_id" required {% if not accounts %}disabled{% endif %}>
                 <option value="" disabled selected>Choose an account</option>
                 {% for account in accounts %}
                 <option value="{{ account.id }}">{{ account.name }} ({{ account.account_type }}, {{ account.currency }}, ****{{ account.last4 }})</option>
@@ -34,19 +39,16 @@
             </select>
         </label>
 
-        <div class="dropzone" data-dropzone>
+        <div class="dropzone{% if not accounts %} dropzone-disabled{% endif %}" data-dropzone>
             <input type="file" name="files" multiple
                    accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
-                   hidden>
+                   hidden {% if not accounts %}disabled{% endif %}>
             <p data-dropzone-label>Drop PDF, PNG, or JPEG files here, or click to choose.</p>
             <small>Up to {{ max_upload_mb }} MB per file. Several files can be uploaded at once.</small>
         </div>
 
-        <button type="submit">Upload</button>
+        <button type="submit" {% if not accounts %}disabled{% endif %}>Upload statements</button>
     </form>
-    {% else %}
-    <p>Add an account to this client before uploading statements. <a href="/clients/{{ client.id }}">Go to client</a></p>
-    {% endif %}
 </article>
 
 <h2>Uploaded</h2>

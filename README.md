@@ -4,7 +4,9 @@ IBK takes client bank statements and cheque images, matches each transaction to 
 
 ## Status
 
-Version 0.0.5. Milestones M1 to M4 are complete: the foundation, clients with accounts and expense accounts, vendors with aliases, and statement uploads with a background job queue. The web app at `http://127.0.0.1:8888/clients` covers all of these. Statements are stored and queued but not yet read; text and OCR extraction arrive in M5. See `project-overview.md` for progress and `version-history.md` for changes.
+Version 0.0.6. Milestones M1 to M4 are complete: the foundation, clients with accounts and expense accounts, vendors with aliases, and statement uploads with a background job queue. Version 0.0.6 adds interface changes: the home page lists clients with upload access, and each client has a section menu. Statements are stored and queued but not yet read; text and OCR extraction arrive in M5.
+
+To upload: open the home page, then click "Upload statements" next to a client (the client needs an active account), or open the client and choose Statements. See `project-overview.md` for progress and `version-history.md` for changes.
 
 ## Planned Features (0.1.0)
 

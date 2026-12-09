@@ -1,0 +1,8 @@
+<nav class="client-nav" aria-label="Client sections">
+    <ul>
+        <li><a href="/clients/{{ client.id }}" {% if section == "overview" %}aria-current="page"{% endif %}>Overview</a></li>
+        <li><a href="/clients/{{ client.id }}#accounts" {% if section == "accounts" %}aria-current="page"{% endif %}>Accounts</a></li>
+        <li><a href="/clients/{{ client.id }}/vendors" {% if section == "vendors" %}aria-current="page"{% endif %}>Vendors</a></li>
+        <li><a href="/clients/{{ client.id }}/statements" {% if section == "statements" %}aria-current="page"{% endif %}>Statements</a></li>
+    </ul>
+</nav>

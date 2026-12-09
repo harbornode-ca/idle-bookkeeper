@@ -35,6 +35,15 @@ td.actions form button {
     margin-bottom: 1rem;
 }
 
+.dropzone-disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.client-nav ul {
+    flex-wrap: wrap;
+}
+
 .dropzone.dragging {
     border-color: var(--pico-primary);
     background: var(--pico-primary-background);

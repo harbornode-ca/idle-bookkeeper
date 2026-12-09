@@ -6,6 +6,33 @@
 <article>
     <h1>Idle Bookkeeper</h1>
     <p>Upload client bank statements and cheques, match transactions to vendors and expense accounts, and export them.</p>
-    <p><small>Version {{ version }}. Client management and statement uploads arrive in the next milestones.</small></p>
 </article>
+
+<h2>Clients</h2>
+{% if clients %}
+<table>
+    <thead>
+        <tr>
+            <th>Client</th>
+            <th>Statements</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for item in clients %}
+        <tr>
+            <td><a href="/clients/{{ item.client.id }}">{{ item.client.name }}</a></td>
+            <td>
+                {% if item.ready %}
+                <a role="button" href="/clients/{{ item.client.id }}/statements">Upload statements</a>
+                {% else %}
+                <small>Add an active account to upload statements. <a href="/clients/{{ item.client.id }}#accounts">Go to accounts</a></small>
+                {% endif %}
+            </td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% else %}
+<p>No clients yet. <a href="/clients">Add a client</a> to get started.</p>
+{% endif %}
 {% endblock %}

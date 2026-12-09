@@ -10,6 +10,9 @@
     {% if client.archived %}<small>(archived)</small>{% endif %}
 </h1>
 
+{% set section = "overview" %}
+{% include "_client_nav.html" %}
+
 {% if error %}
 <p role="alert" class="error">{{ error }}</p>
 {% endif %}
@@ -36,12 +39,7 @@
     </form>
 </section>
 
-<p>
-    <a href="/clients/{{ client.id }}/vendors">Manage vendors &rarr;</a> &middot;
-    <a href="/clients/{{ client.id }}/statements">Statements &rarr;</a>
-</p>
-
-<section>
+<section id="accounts">
     <h2>Accounts</h2>
     <p><small>Bank and credit accounts. Each statement belongs to one account.</small></p>
     {% if accounts %}
@@ -111,7 +109,7 @@
     </article>
 </section>
 
-<section>
+<section id="expense-accounts">
     <h2>Expense accounts</h2>
     <p><small>Seeded from CRA T2125 Part 4. Rename, archive, or add your own.</small></p>
     {% if expense_accounts %}
