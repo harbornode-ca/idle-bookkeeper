@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+
+{% block title %}Expense accounts - {{ client.name }}{% endblock %}
+
+{% block content %}
+<p><a href="/">&larr; Clients</a> / <a href="/clients/{{ client.id }}">{{ client.name }}</a></p>
+
+<h1>Expense accounts</h1>
+
+{% if error %}
+<p role="alert" class="error">{{ error }}</p>
+{% endif %}
+
+<section>
+    <p><small>Seeded from CRA T2125 Part 4. Rename, archive, or add your own.</small></p>
+    {% if expense_accounts %}
+    <table>
+        <thead>
+            <tr>
+                <th>Name</th>
+                <th>T2125 line</th>
+                <th>Status</th>
+                <th></th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for expense in expense_accounts %}
+            <tr>
+                <td><input form="expense-{{ expense.id }}" name="name" value="{{ expense.name }}" required maxlength="120"></td>
+                <td>{{ expense.t2125_line or "Custom" }}</td>
+                <td>{% if expense.archived %}Archived{% else %}Active{% endif %}</td>
+                <td class="actions">
+                    <form id="expense-{{ expense.id }}" method="post" action="/clients/{{ client.id }}/expense-accounts/{{ expense.id }}"></form>
+                    <button form="expense-{{ expense.id }}" type="submit">Save</button>
+                    <form method="post" action="/clients/{{ client.id }}/expense-accounts/{{ expense.id }}/{{ 'restore' if expense.archived else 'archive' }}">
+                        <button type="submit" class="secondary outline">{{ 'Restore' if expense.archived else 'Archive' }}</button>
+                    </form>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% endif %}
+
+    <article>
+        <h3>Add expense account</h3>
+        <form method="post" action="/clients/{{ client.id }}/expense-accounts">
+            <label>Name
+                <input name="name" required maxlength="120">
+            </label>
+            <button type="submit">Add expense account</button>
+        </form>
+    </article>
+</section>
+{% endblock %}

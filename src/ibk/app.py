@@ -8,13 +8,15 @@ import sqlite3
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.responses import Response
 
 from ibk import __version__
 from ibk.config import Config
 from ibk.db import connect, migrate
 from ibk.deps import get_db
 from ibk.routers import clients, statements, vendors
-from ibk.services.clients import NotFoundError, list_accounts, list_clients
+from ibk.routers.clients import render_clients_page
+from ibk.services.clients import NotFoundError
 from ibk.templating import PACKAGE_DIR, templates
 from ibk.worker import JobWorker, recover_jobs
 
@@ -48,12 +50,12 @@ def create_app(config: Config, *, start_worker: bool = True) -> FastAPI:
     app.include_router(statements.router)
 
     @app.get("/", response_class=HTMLResponse)
-    def home(request: Request, conn: sqlite3.Connection = Depends(get_db)) -> HTMLResponse:
-        items = [
-            {"client": client, "ready": bool(list_accounts(conn, client.id))}
-            for client in list_clients(conn)
-        ]
-        return templates.TemplateResponse(request, "home.html", {"clients": items})
+    def home(
+        request: Request,
+        show_archived: bool = False,
+        conn: sqlite3.Connection = Depends(get_db),
+    ) -> Response:
+        return render_clients_page(request, conn, show_archived=show_archived)
 
     @app.get("/health")
     async def health() -> JSONResponse:

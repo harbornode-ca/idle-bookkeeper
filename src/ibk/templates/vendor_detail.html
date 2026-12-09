@@ -10,9 +10,6 @@
     {% if vendor.archived %}<small>(archived)</small>{% endif %}
 </h1>
 
-{% set section = "vendors" %}
-{% include "_client_nav.html" %}
-
 {% if error %}
 <p role="alert" class="error">{{ error }}</p>
 {% endif %}

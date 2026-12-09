@@ -4,9 +4,13 @@ IBK takes client bank statements and cheque images, matches each transaction to 
 
 ## Status
 
-Version 0.0.6. Milestones M1 to M4 are complete: the foundation, clients with accounts and expense accounts, vendors with aliases, and statement uploads with a background job queue. Version 0.0.6 adds interface changes: the home page lists clients with upload access, and each client has a section menu. Statements are stored and queued but not yet read; text and OCR extraction arrive in M5.
+Version 0.0.7. Milestones M1 to M4 are complete: the foundation, clients with accounts and expense accounts, vendors with aliases, and statement uploads with a background job queue. Version 0.0.7 restructures the interface: the main page lists clients, and each client has an overview with summary cards and the upload section. Statements are stored and queued but not yet read; text and OCR extraction arrive in M5.
 
-To upload: open the home page, then click "Upload statements" next to a client (the client needs an active account), or open the client and choose Statements. See `project-overview.md` for progress and `version-history.md` for changes.
+To use the app:
+1. Open the main page and add a client.
+2. Open the client and add a bank or credit account (Bank / Credit accounts card).
+3. Upload statements from the Upload section on the client's overview. Several files can be dropped at once. The client needs an active account first.
+4. Track progress on the Statements page. See `project-overview.md` for progress and `version-history.md` for changes.
 
 ## Planned Features (0.1.0)
 

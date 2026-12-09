@@ -14,7 +14,7 @@ def client(tmp_path):
 
 
 def rent_expense_id(http):
-    html = http.get("/clients/1").text
+    html = http.get("/clients/1/expense-accounts").text
     marker = 'form="expense-'
     for chunk in html.split(marker)[1:]:
         expense_id = chunk.split('"', 1)[0]

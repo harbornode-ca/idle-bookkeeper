@@ -30,11 +30,16 @@ def upload(http, files, account_id="1"):
     )
 
 
-def test_statements_page_shows_empty_state_and_upload_form(http):
+def test_statements_page_shows_empty_state(http):
     response = http.get("/clients/1/statements")
 
     assert response.status_code == 200
     assert "No statements uploaded yet" in response.text
+
+
+def test_overview_shows_upload_form_and_script(http):
+    response = http.get("/clients/1")
+
     assert 'name="files" multiple' in response.text
     assert "data-dropzone" in response.text
     assert "js/upload.js" in response.text
@@ -57,7 +62,6 @@ def test_multiple_files_are_uploaded_in_one_request(http):
     assert "jan.pdf" in response.text and "cheque.png" in response.text
     assert response.text.count("Uploaded and queued.") == 2
     assert "Ready for extraction" not in response.text
-    assert "Uploaded, queued" in response.text
 
 
 def test_mixed_batch_reports_each_file(http):

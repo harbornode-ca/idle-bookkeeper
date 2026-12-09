@@ -3,10 +3,7 @@
 {% block title %}Vendors - {{ client.name }}{% endblock %}
 
 {% block content %}
-<p><a href="/clients">&larr; All clients</a> / {{ client.name }}</p>
-
-{% set section = "vendors" %}
-{% include "_client_nav.html" %}
+<p><a href="/">&larr; Clients</a> / <a href="/clients/{{ client.id }}">{{ client.name }}</a></p>
 
 <h1>Vendors</h1>
 

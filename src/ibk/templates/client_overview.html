@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+
+{% block title %}{{ client.name }}{% endblock %}
+
+{% block content %}
+<p><a href="/">&larr; Clients</a></p>
+
+<h1>
+    {{ client.name }}
+    {% if client.archived %}<small>(archived)</small>{% endif %}
+</h1>
+
+<div class="grid cards">
+    <article class="card">
+        <header>Bank / Credit accounts</header>
+        <p class="card-count">{{ accounts|length }}</p>
+        {% if accounts %}
+        <ul>
+            {% for account in accounts %}
+            <li>{{ account.name }} <small>{{ account.account_type }}, {{ account.currency }}, ****{{ account.last4 }}</small></li>
+            {% endfor %}
+        </ul>
+        {% else %}
+        <p><small>No accounts yet.</small></p>
+        {% endif %}
+        <footer><a href="/clients/{{ client.id }}/accounts">Manage accounts &rarr;</a></footer>
+    </article>
+
+    <article class="card">
+        <header>Expense accounts</header>
+        <p class="card-count">{{ expense_count }}</p>
+        <footer><a href="/clients/{{ client.id }}/expense-accounts">Manage expense accounts &rarr;</a></footer>
+    </article>
+
+    <article class="card">
+        <header>Vendors</header>
+        <p class="card-count">{{ vendor_count }}</p>
+        <footer><a href="/clients/{{ client.id }}/vendors">Manage vendors &rarr;</a></footer>
+    </article>
+
+    <article class="card">
+        <header>Statements</header>
+        <p class="card-count">{{ statement_counts.total }}</p>
+        <p><small>{{ statement_counts.ready }} ready, {{ statement_counts.pending }} queued or processing, {{ statement_counts.failed }} failed</small></p>
+        <footer><a href="/clients/{{ client.id }}/statements">View statements &rarr;</a></footer>
+    </article>
+</div>
+
+{% include "_upload_section.html" %}
+
+<section id="settings">
+    <h2>Client settings</h2>
+
+    {% if settings_error %}
+    <p role="alert" class="error">{{ settings_error }}</p>
+    {% endif %}
+
+    <form method="post" action="/clients/{{ client.id }}">
+        <div class="grid">
+            <label>Name
+                <input name="name" value="{{ client.name }}" required maxlength="120">
+            </label>
+            <label>Statement dates
+                <select name="date_input_format">
+                    {% for value, label in date_input_formats.items() %}
+                    <option value="{{ value }}" {% if value == client.date_input_format %}selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
+                </select>
+            </label>
+        </div>
+        <button type="submit">Save client</button>
+    </form>
+    <form method="post" action="/clients/{{ client.id }}/{{ 'restore' if client.archived else 'archive' }}">
+        <button type="submit" class="secondary outline">{{ 'Restore client' if client.archived else 'Archive client' }}</button>
+    </form>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', path='js/upload.js') }}" defer></script>
+{% endblock %}

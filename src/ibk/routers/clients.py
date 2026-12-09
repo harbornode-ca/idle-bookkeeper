@@ -8,13 +8,15 @@ from starlette.responses import Response
 
 from ibk.deps import get_db
 from ibk.services import clients as service
+from ibk.services import statements as statements_service
+from ibk.services import vendors as vendors_service
 from ibk.services.clients import ValidationError
 from ibk.templating import templates
 
 router = APIRouter(prefix="/clients")
 
 
-def _render_list(
+def render_clients_page(
     request: Request,
     conn: sqlite3.Connection,
     *,
@@ -23,11 +25,15 @@ def _render_list(
     form: dict[str, str] | None = None,
     status: int = 200,
 ) -> Response:
+    rows = [
+        {"client": client, "ready": bool(service.list_accounts(conn, client.id))}
+        for client in service.list_clients(conn, include_archived=show_archived)
+    ]
     return templates.TemplateResponse(
         request,
         "clients_list.html",
         {
-            "clients": service.list_clients(conn, include_archived=show_archived),
+            "rows": rows,
             "show_archived": show_archived,
             "date_input_formats": service.DATE_INPUT_FORMATS,
             "form": form or {"name": "", "date_input_format": "auto"},
@@ -37,7 +43,45 @@ def _render_list(
     )
 
 
-def _render_detail(
+def render_overview(
+    request: Request,
+    conn: sqlite3.Connection,
+    client_id: int,
+    *,
+    results: list[dict[str, object]] | None = None,
+    error: str | None = None,
+    settings_error: str | None = None,
+    status: int = 200,
+) -> Response:
+    client = service.get_client(conn, client_id)
+    statements = statements_service.list_statements(conn, client_id)
+    counts = {
+        "total": len(statements),
+        "ready": sum(1 for s in statements if s.status == statements_service.STATUS_READY),
+        "pending": sum(1 for s in statements if s.status in statements_service.ACTIVE_STATUSES),
+        "failed": sum(1 for s in statements if s.status == statements_service.STATUS_FAILED),
+    }
+    return templates.TemplateResponse(
+        request,
+        "client_overview.html",
+        {
+            "client": client,
+            "section": "overview",
+            "accounts": service.list_accounts(conn, client_id),
+            "expense_count": len(service.list_expense_accounts(conn, client_id)),
+            "vendor_count": len(vendors_service.list_vendors(conn, client_id)),
+            "statement_counts": counts,
+            "date_input_formats": service.DATE_INPUT_FORMATS,
+            "max_upload_mb": request.app.state.config.max_upload_mb,
+            "results": results or [],
+            "error": error,
+            "settings_error": settings_error,
+        },
+        status_code=status,
+    )
+
+
+def render_accounts(
     request: Request,
     conn: sqlite3.Connection,
     client_id: int,
@@ -45,18 +89,37 @@ def _render_detail(
     error: str | None = None,
     status: int = 200,
 ) -> Response:
-    client = service.get_client(conn, client_id)
     return templates.TemplateResponse(
         request,
-        "client_detail.html",
+        "client_accounts.html",
         {
-            "client": client,
+            "client": service.get_client(conn, client_id),
+            "section": "accounts",
             "accounts": service.list_accounts(conn, client_id, include_archived=True),
+            "account_types": service.ACCOUNT_TYPES,
+            "error": error,
+        },
+        status_code=status,
+    )
+
+
+def render_expense_accounts(
+    request: Request,
+    conn: sqlite3.Connection,
+    client_id: int,
+    *,
+    error: str | None = None,
+    status: int = 200,
+) -> Response:
+    return templates.TemplateResponse(
+        request,
+        "client_expense_accounts.html",
+        {
+            "client": service.get_client(conn, client_id),
+            "section": "expense",
             "expense_accounts": service.list_expense_accounts(
                 conn, client_id, include_archived=True
             ),
-            "account_types": service.ACCOUNT_TYPES,
-            "date_input_formats": service.DATE_INPUT_FORMATS,
             "error": error,
         },
         status_code=status,
@@ -69,7 +132,7 @@ def clients_page(
     show_archived: bool = False,
     conn: sqlite3.Connection = Depends(get_db),
 ) -> Response:
-    return _render_list(request, conn, show_archived=show_archived)
+    return render_clients_page(request, conn, show_archived=show_archived)
 
 
 @router.post("")
@@ -82,7 +145,7 @@ def create_client(
     try:
         client_id = service.create_client(conn, name, date_input_format)
     except ValidationError as exc:
-        return _render_list(
+        return render_clients_page(
             request,
             conn,
             error=str(exc),
@@ -93,12 +156,12 @@ def create_client(
 
 
 @router.get("/{client_id}", response_class=HTMLResponse)
-def client_page(
+def overview_page(
     request: Request,
     client_id: int,
     conn: sqlite3.Connection = Depends(get_db),
 ) -> Response:
-    return _render_detail(request, conn, client_id)
+    return render_overview(request, conn, client_id)
 
 
 @router.post("/{client_id}")
@@ -112,14 +175,14 @@ def update_client(
     try:
         service.update_client(conn, client_id, name, date_input_format)
     except ValidationError as exc:
-        return _render_detail(request, conn, client_id, error=str(exc), status=400)
+        return render_overview(request, conn, client_id, settings_error=str(exc), status=400)
     return RedirectResponse(f"/clients/{client_id}", status_code=303)
 
 
 @router.post("/{client_id}/archive")
 def archive_client(client_id: int, conn: sqlite3.Connection = Depends(get_db)) -> RedirectResponse:
     service.set_client_archived(conn, client_id, True)
-    return RedirectResponse("/clients", status_code=303)
+    return RedirectResponse("/", status_code=303)
 
 
 @router.post("/{client_id}/restore")
@@ -129,8 +192,17 @@ def restore_client(
     try:
         service.set_client_archived(conn, client_id, False)
     except ValidationError as exc:
-        return _render_list(request, conn, show_archived=True, error=str(exc), status=400)
+        return render_clients_page(request, conn, show_archived=True, error=str(exc), status=400)
     return RedirectResponse(f"/clients/{client_id}", status_code=303)
+
+
+@router.get("/{client_id}/accounts", response_class=HTMLResponse)
+def accounts_page(
+    request: Request,
+    client_id: int,
+    conn: sqlite3.Connection = Depends(get_db),
+) -> Response:
+    return render_accounts(request, conn, client_id)
 
 
 @router.post("/{client_id}/accounts")
@@ -146,8 +218,8 @@ def create_account(
     try:
         service.create_account(conn, client_id, name, account_type, currency, last4)
     except ValidationError as exc:
-        return _render_detail(request, conn, client_id, error=str(exc), status=400)
-    return RedirectResponse(f"/clients/{client_id}", status_code=303)
+        return render_accounts(request, conn, client_id, error=str(exc), status=400)
+    return RedirectResponse(f"/clients/{client_id}/accounts", status_code=303)
 
 
 @router.post("/{client_id}/accounts/{account_id}")
@@ -164,8 +236,8 @@ def update_account(
     try:
         service.update_account(conn, client_id, account_id, name, account_type, currency, last4)
     except ValidationError as exc:
-        return _render_detail(request, conn, client_id, error=str(exc), status=400)
-    return RedirectResponse(f"/clients/{client_id}", status_code=303)
+        return render_accounts(request, conn, client_id, error=str(exc), status=400)
+    return RedirectResponse(f"/clients/{client_id}/accounts", status_code=303)
 
 
 @router.post("/{client_id}/accounts/{account_id}/archive")
@@ -173,7 +245,7 @@ def archive_account(
     client_id: int, account_id: int, conn: sqlite3.Connection = Depends(get_db)
 ) -> RedirectResponse:
     service.set_account_archived(conn, client_id, account_id, True)
-    return RedirectResponse(f"/clients/{client_id}", status_code=303)
+    return RedirectResponse(f"/clients/{client_id}/accounts", status_code=303)
 
 
 @router.post("/{client_id}/accounts/{account_id}/restore")
@@ -186,8 +258,17 @@ def restore_account(
     try:
         service.set_account_archived(conn, client_id, account_id, False)
     except ValidationError as exc:
-        return _render_detail(request, conn, client_id, error=str(exc), status=400)
-    return RedirectResponse(f"/clients/{client_id}", status_code=303)
+        return render_accounts(request, conn, client_id, error=str(exc), status=400)
+    return RedirectResponse(f"/clients/{client_id}/accounts", status_code=303)
+
+
+@router.get("/{client_id}/expense-accounts", response_class=HTMLResponse)
+def expense_accounts_page(
+    request: Request,
+    client_id: int,
+    conn: sqlite3.Connection = Depends(get_db),
+) -> Response:
+    return render_expense_accounts(request, conn, client_id)
 
 
 @router.post("/{client_id}/expense-accounts")
@@ -200,8 +281,8 @@ def create_expense_account(
     try:
         service.create_expense_account(conn, client_id, name)
     except ValidationError as exc:
-        return _render_detail(request, conn, client_id, error=str(exc), status=400)
-    return RedirectResponse(f"/clients/{client_id}", status_code=303)
+        return render_expense_accounts(request, conn, client_id, error=str(exc), status=400)
+    return RedirectResponse(f"/clients/{client_id}/expense-accounts", status_code=303)
 
 
 @router.post("/{client_id}/expense-accounts/{expense_account_id}")
@@ -215,8 +296,8 @@ def update_expense_account(
     try:
         service.update_expense_account(conn, client_id, expense_account_id, name)
     except ValidationError as exc:
-        return _render_detail(request, conn, client_id, error=str(exc), status=400)
-    return RedirectResponse(f"/clients/{client_id}", status_code=303)
+        return render_expense_accounts(request, conn, client_id, error=str(exc), status=400)
+    return RedirectResponse(f"/clients/{client_id}/expense-accounts", status_code=303)
 
 
 @router.post("/{client_id}/expense-accounts/{expense_account_id}/archive")
@@ -224,7 +305,7 @@ def archive_expense_account(
     client_id: int, expense_account_id: int, conn: sqlite3.Connection = Depends(get_db)
 ) -> RedirectResponse:
     service.set_expense_account_archived(conn, client_id, expense_account_id, True)
-    return RedirectResponse(f"/clients/{client_id}", status_code=303)
+    return RedirectResponse(f"/clients/{client_id}/expense-accounts", status_code=303)
 
 
 @router.post("/{client_id}/expense-accounts/{expense_account_id}/restore")
@@ -237,5 +318,5 @@ def restore_expense_account(
     try:
         service.set_expense_account_archived(conn, client_id, expense_account_id, False)
     except ValidationError as exc:
-        return _render_detail(request, conn, client_id, error=str(exc), status=400)
-    return RedirectResponse(f"/clients/{client_id}", status_code=303)
+        return render_expense_accounts(request, conn, client_id, error=str(exc), status=400)
+    return RedirectResponse(f"/clients/{client_id}/expense-accounts", status_code=303)

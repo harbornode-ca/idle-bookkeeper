@@ -36,9 +36,11 @@ def test_create_client_redirects_to_detail_with_seeded_accounts(client):
     detail = client.get("/clients/1")
     assert detail.status_code == 200
     assert "Acme Ltd" in detail.text
-    assert "Advertising" in detail.text
-    assert "8521" in detail.text
-    assert "Fuel costs (except motor vehicles)" in detail.text
+
+    expense = client.get("/clients/1/expense-accounts")
+    assert "Advertising" in expense.text
+    assert "8521" in expense.text
+    assert "Fuel costs (except motor vehicles)" in expense.text
 
 
 def test_create_client_with_blank_name_shows_error(client):
@@ -71,7 +73,8 @@ def test_add_account_and_show_it(client):
     )
 
     assert response.status_code == 303
-    detail = client.get("/clients/1").text
+    assert response.headers["location"] == "/clients/1/accounts"
+    detail = client.get("/clients/1/accounts").text
     assert "TD Chequing" in detail
     assert "4321" in detail
 
@@ -103,10 +106,10 @@ def test_archive_and_restore_expense_account(client):
     create_client(client)
 
     client.post("/clients/1/expense-accounts/1/archive", follow_redirects=False)
-    assert "Archived" in client.get("/clients/1").text
+    assert "Archived" in client.get("/clients/1/expense-accounts").text
 
     client.post("/clients/1/expense-accounts/1/restore", follow_redirects=False)
-    assert "Archived" not in client.get("/clients/1").text
+    assert "Archived" not in client.get("/clients/1/expense-accounts").text
 
 
 def test_missing_client_renders_not_found_page(client):

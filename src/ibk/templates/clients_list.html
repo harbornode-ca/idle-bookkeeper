@@ -11,29 +11,37 @@
 
 <p>
     {% if show_archived %}
-    <a href="/clients">Hide archived</a>
+    <a href="/">Hide archived</a>
     {% else %}
-    <a href="/clients?show_archived=1">Show archived</a>
+    <a href="/?show_archived=1">Show archived</a>
     {% endif %}
 </p>
 
-{% if clients %}
+{% if rows %}
 <table>
     <thead>
         <tr>
             <th>Name</th>
             <th>Statement dates</th>
+            <th>Upload</th>
             <th>Status</th>
             <th></th>
         </tr>
     </thead>
     <tbody>
-        {% for client in clients %}
+        {% for row in rows %}
         <tr>
-            <td>{{ client.name }}</td>
-            <td>{{ date_input_formats[client.date_input_format] }}</td>
-            <td>{% if client.archived %}Archived{% else %}Active{% endif %}</td>
-            <td><a href="/clients/{{ client.id }}">Open</a></td>
+            <td><a href="/clients/{{ row.client.id }}">{{ row.client.name }}</a></td>
+            <td>{{ date_input_formats[row.client.date_input_format] }}</td>
+            <td>
+                {% if row.ready %}
+                <a role="button" href="/clients/{{ row.client.id }}#upload">Upload statements</a>
+                {% else %}
+                <small>Add a bank or credit account first. <a href="/clients/{{ row.client.id }}/accounts">Go to accounts</a></small>
+                {% endif %}
+            </td>
+            <td>{% if row.client.archived %}Archived{% else %}Active{% endif %}</td>
+            <td><a href="/clients/{{ row.client.id }}">Open</a></td>
         </tr>
         {% endfor %}
     </tbody>
