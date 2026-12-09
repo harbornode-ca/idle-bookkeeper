@@ -7,3 +7,21 @@ footer {
     margin-top: 2rem;
     color: var(--pico-muted-color);
 }
+
+.error {
+    color: var(--pico-del-color);
+    font-weight: 600;
+}
+
+td.actions {
+    white-space: nowrap;
+}
+
+td.actions form {
+    display: inline-block;
+    margin: 0 0.25rem 0 0;
+}
+
+td.actions form button {
+    margin-bottom: 0;
+}

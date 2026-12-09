@@ -2,19 +2,17 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from fastapi.templating import Jinja2Templates
 
 from ibk import __version__
 from ibk.config import Config
 from ibk.db import connect, migrate
-
-PACKAGE_DIR = Path(__file__).parent
-templates = Jinja2Templates(directory=PACKAGE_DIR / "templates")
+from ibk.routers import clients
+from ibk.services.clients import NotFoundError
+from ibk.templating import PACKAGE_DIR, templates
 
 
 def create_app(config: Config) -> FastAPI:
@@ -32,26 +30,30 @@ def create_app(config: Config) -> FastAPI:
     app = FastAPI(title="IBK", version=__version__, lifespan=lifespan)
     app.state.config = config
     app.mount("/static", StaticFiles(directory=PACKAGE_DIR / "static"), name="static")
+    app.include_router(clients.router)
 
     @app.get("/", response_class=HTMLResponse)
     async def home(request: Request) -> HTMLResponse:
-        return templates.TemplateResponse(
-            request,
-            "home.html",
-            {"version": __version__},
-        )
+        return templates.TemplateResponse(request, "home.html", {})
 
     @app.get("/health")
     async def health() -> JSONResponse:
         return JSONResponse({"status": "ok", "version": __version__})
 
-    @app.exception_handler(404)
-    async def not_found(request: Request, exc: Exception) -> HTMLResponse:
+    def error_page(request: Request, status_code: int, message: str) -> HTMLResponse:
         return templates.TemplateResponse(
             request,
             "error.html",
-            {"status_code": 404, "message": "Page not found."},
-            status_code=404,
+            {"status_code": status_code, "message": message},
+            status_code=status_code,
         )
+
+    @app.exception_handler(404)
+    async def not_found(request: Request, exc: Exception) -> HTMLResponse:
+        return error_page(request, 404, "Page not found.")
+
+    @app.exception_handler(NotFoundError)
+    async def record_not_found(request: Request, exc: NotFoundError) -> HTMLResponse:
+        return error_page(request, 404, str(exc))
 
     return app

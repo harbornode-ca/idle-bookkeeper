@@ -4,11 +4,11 @@ IBK takes client bank statements and cheque images, matches each transaction to 
 
 ## Status
 
-Version 0.0.2. Milestone M1 (foundation) is complete: the CLI, configuration, database migrations, and base web layout. See `project-overview.md` for progress and `version-history.md` for changes.
+Version 0.0.3. Milestones M1 (foundation) and M2 (clients, accounts, expense accounts) are complete. The web app lets you manage clients, their bank and credit accounts, and their expense accounts at `http://127.0.0.1:8888/clients`. See `project-overview.md` for progress and `version-history.md` for changes.
 
 ## Planned Features (0.1.0)
 
-- Clients, per-client accounts (bank or credit, with currency and last 4 digits), vendors, and expense accounts. Each client gets a chart of expense accounts seeded from the CRA T2125 categories.
+- Clients, per-client accounts (bank or credit, with currency and last 4 digits), vendors, and expense accounts. Each client gets a chart of expense accounts seeded from the CRA T2125 Part 4 categories. Records are archived, not deleted.
 - Upload of bank statement PDFs (digital and scanned) and cheque images (single or several per page, single or batch).
 - AI OCR, including handwriting, through an OpenAI-compatible API.
 - Automatic detection of account type (`Bank` or `Credit`) and currency (default CAD), with per-statement overrides.

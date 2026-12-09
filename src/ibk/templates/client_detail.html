@@ -1,0 +1,151 @@
+{% extends "base.html" %}
+
+{% block title %}{{ client.name }}{% endblock %}
+
+{% block content %}
+<p><a href="/clients">&larr; All clients</a></p>
+
+<h1>
+    {{ client.name }}
+    {% if client.archived %}<small>(archived)</small>{% endif %}
+</h1>
+
+{% if error %}
+<p role="alert" class="error">{{ error }}</p>
+{% endif %}
+
+<section>
+    <h2>Details</h2>
+    <form method="post" action="/clients/{{ client.id }}">
+        <div class="grid">
+            <label>Name
+                <input name="name" value="{{ client.name }}" required maxlength="120">
+            </label>
+            <label>Statement dates
+                <select name="date_input_format">
+                    {% for value, label in date_input_formats.items() %}
+                    <option value="{{ value }}" {% if value == client.date_input_format %}selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
+                </select>
+            </label>
+        </div>
+        <button type="submit">Save client</button>
+    </form>
+    <form method="post" action="/clients/{{ client.id }}/{{ 'restore' if client.archived else 'archive' }}">
+        <button type="submit" class="secondary outline">{{ 'Restore client' if client.archived else 'Archive client' }}</button>
+    </form>
+</section>
+
+<section>
+    <h2>Accounts</h2>
+    <p><small>Bank and credit accounts. Each statement belongs to one account.</small></p>
+    {% if accounts %}
+    <table>
+        <thead>
+            <tr>
+                <th>Name</th>
+                <th>Type</th>
+                <th>Currency</th>
+                <th>Last 4</th>
+                <th>Status</th>
+                <th></th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for account in accounts %}
+            <tr>
+                <td><input form="account-{{ account.id }}" name="name" value="{{ account.name }}" required maxlength="120"></td>
+                <td>
+                    <select form="account-{{ account.id }}" name="account_type">
+                        {% for type in account_types %}
+                        <option value="{{ type }}" {% if type == account.account_type %}selected{% endif %}>{{ type }}</option>
+                        {% endfor %}
+                    </select>
+                </td>
+                <td><input form="account-{{ account.id }}" name="currency" value="{{ account.currency }}" maxlength="3" size="5"></td>
+                <td><input form="account-{{ account.id }}" name="last4" value="{{ account.last4 }}" maxlength="4" size="5" inputmode="numeric"></td>
+                <td>{% if account.archived %}Archived{% else %}Active{% endif %}</td>
+                <td class="actions">
+                    <form id="account-{{ account.id }}" method="post" action="/clients/{{ client.id }}/accounts/{{ account.id }}"></form>
+                    <button form="account-{{ account.id }}" type="submit">Save</button>
+                    <form method="post" action="/clients/{{ client.id }}/accounts/{{ account.id }}/{{ 'restore' if account.archived else 'archive' }}">
+                        <button type="submit" class="secondary outline">{{ 'Restore' if account.archived else 'Archive' }}</button>
+                    </form>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+    <p>No accounts yet.</p>
+    {% endif %}
+
+    <article>
+        <h3>Add account</h3>
+        <form method="post" action="/clients/{{ client.id }}/accounts">
+            <div class="grid">
+                <label>Name
+                    <input name="name" required maxlength="120" placeholder="e.g. TD Business Chequing">
+                </label>
+                <label>Type
+                    <select name="account_type">
+                        {% for type in account_types %}
+                        <option value="{{ type }}">{{ type }}</option>
+                        {% endfor %}
+                    </select>
+                </label>
+                <label>Currency
+                    <input name="currency" value="CAD" maxlength="3">
+                </label>
+                <label>Last 4 digits
+                    <input name="last4" required maxlength="4" inputmode="numeric" pattern="[0-9]{4}">
+                </label>
+            </div>
+            <button type="submit">Add account</button>
+        </form>
+    </article>
+</section>
+
+<section>
+    <h2>Expense accounts</h2>
+    <p><small>Seeded from CRA T2125 Part 4. Rename, archive, or add your own.</small></p>
+    {% if expense_accounts %}
+    <table>
+        <thead>
+            <tr>
+                <th>Name</th>
+                <th>T2125 line</th>
+                <th>Status</th>
+                <th></th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for expense in expense_accounts %}
+            <tr>
+                <td><input form="expense-{{ expense.id }}" name="name" value="{{ expense.name }}" required maxlength="120"></td>
+                <td>{{ expense.t2125_line or "Custom" }}</td>
+                <td>{% if expense.archived %}Archived{% else %}Active{% endif %}</td>
+                <td class="actions">
+                    <form id="expense-{{ expense.id }}" method="post" action="/clients/{{ client.id }}/expense-accounts/{{ expense.id }}"></form>
+                    <button form="expense-{{ expense.id }}" type="submit">Save</button>
+                    <form method="post" action="/clients/{{ client.id }}/expense-accounts/{{ expense.id }}/{{ 'restore' if expense.archived else 'archive' }}">
+                        <button type="submit" class="secondary outline">{{ 'Restore' if expense.archived else 'Archive' }}</button>
+                    </form>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% endif %}
+
+    <article>
+        <h3>Add expense account</h3>
+        <form method="post" action="/clients/{{ client.id }}/expense-accounts">
+            <label>Name
+                <input name="name" required maxlength="120">
+            </label>
+            <button type="submit">Add expense account</button>
+        </form>
+    </article>
+</section>
+{% endblock %}

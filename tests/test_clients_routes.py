@@ -1,0 +1,126 @@
+import pytest
+from fastapi.testclient import TestClient
+
+from ibk.app import create_app
+from ibk.config import Config
+
+
+@pytest.fixture
+def client(tmp_path):
+    config = Config(database_dir=tmp_path / "db", upload_dir=tmp_path / "uploads")
+    with TestClient(create_app(config)) as test_client:
+        yield test_client
+
+
+def create_client(http, name="Acme Ltd", fmt="auto"):
+    return http.post(
+        "/clients",
+        data={"name": name, "date_input_format": fmt},
+        follow_redirects=False,
+    )
+
+
+def test_clients_page_shows_empty_state(client):
+    response = client.get("/clients")
+
+    assert response.status_code == 200
+    assert "No clients yet" in response.text
+
+
+def test_create_client_redirects_to_detail_with_seeded_accounts(client):
+    response = create_client(client)
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "/clients/1"
+
+    detail = client.get("/clients/1")
+    assert detail.status_code == 200
+    assert "Acme Ltd" in detail.text
+    assert "Advertising" in detail.text
+    assert "8521" in detail.text
+    assert "Fuel costs (except motor vehicles)" in detail.text
+
+
+def test_create_client_with_blank_name_shows_error(client):
+    response = create_client(client, name="  ")
+
+    assert response.status_code == 400
+    assert "Client name is required." in response.text
+
+
+def test_update_client_details(client):
+    create_client(client)
+
+    response = client.post(
+        "/clients/1",
+        data={"name": "Acme Corp", "date_input_format": "DD/MM"},
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 303
+    assert "Acme Corp" in client.get("/clients/1").text
+
+
+def test_add_account_and_show_it(client):
+    create_client(client)
+
+    response = client.post(
+        "/clients/1/accounts",
+        data={"name": "TD Chequing", "account_type": "Bank", "currency": "cad", "last4": "4321"},
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 303
+    detail = client.get("/clients/1").text
+    assert "TD Chequing" in detail
+    assert "4321" in detail
+
+
+def test_invalid_account_shows_error_on_detail_page(client):
+    create_client(client)
+
+    response = client.post(
+        "/clients/1/accounts",
+        data={"name": "Bad", "account_type": "Bank", "currency": "CAD", "last4": "12"},
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 400
+    assert "Last 4 digits must be exactly four digits." in response.text
+
+
+def test_archive_client_hides_it_until_requested(client):
+    create_client(client)
+
+    response = client.post("/clients/1/archive", follow_redirects=False)
+
+    assert response.status_code == 303
+    assert "No clients yet" in client.get("/clients").text
+    assert "Acme Ltd" in client.get("/clients?show_archived=1").text
+
+
+def test_archive_and_restore_expense_account(client):
+    create_client(client)
+
+    client.post("/clients/1/expense-accounts/1/archive", follow_redirects=False)
+    assert "Archived" in client.get("/clients/1").text
+
+    client.post("/clients/1/expense-accounts/1/restore", follow_redirects=False)
+    assert "Archived" not in client.get("/clients/1").text
+
+
+def test_missing_client_renders_not_found_page(client):
+    response = client.get("/clients/999")
+
+    assert response.status_code == 404
+    assert "Client not found." in response.text
+
+
+def test_missing_client_action_is_not_found(client):
+    response = client.post(
+        "/clients/999/accounts",
+        data={"name": "X", "account_type": "Bank", "currency": "CAD", "last4": "1234"},
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 404

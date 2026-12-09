@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+
+{% block title %}Clients{% endblock %}
+
+{% block content %}
+<h1>Clients</h1>
+
+{% if error %}
+<p role="alert" class="error">{{ error }}</p>
+{% endif %}
+
+<p>
+    {% if show_archived %}
+    <a href="/clients">Hide archived</a>
+    {% else %}
+    <a href="/clients?show_archived=1">Show archived</a>
+    {% endif %}
+</p>
+
+{% if clients %}
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Statement dates</th>
+            <th>Status</th>
+            <th></th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for client in clients %}
+        <tr>
+            <td>{{ client.name }}</td>
+            <td>{{ date_input_formats[client.date_input_format] }}</td>
+            <td>{% if client.archived %}Archived{% else %}Active{% endif %}</td>
+            <td><a href="/clients/{{ client.id }}">Open</a></td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% else %}
+<p>No clients yet. Add one below.</p>
+{% endif %}
+
+<article>
+    <h2>Add client</h2>
+    <form method="post" action="/clients">
+        <div class="grid">
+            <label>Name
+                <input name="name" value="{{ form.name }}" required maxlength="120">
+            </label>
+            <label>Statement dates
+                <select name="date_input_format">
+                    {% for value, label in date_input_formats.items() %}
+                    <option value="{{ value }}" {% if value == form.date_input_format %}selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
+                </select>
+            </label>
+        </div>
+        <button type="submit">Add client</button>
+    </form>
+    <p><small>New clients are seeded with the CRA T2125 expense accounts. You can edit them afterwards.</small></p>
+</article>
+{% endblock %}
