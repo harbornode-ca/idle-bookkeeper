@@ -25,10 +25,10 @@ def render_clients_page(
     form: dict[str, str] | None = None,
     status: int = 200,
 ) -> Response:
-    rows = [
-        {"client": client, "ready": bool(service.list_accounts(conn, client.id))}
-        for client in service.list_clients(conn, include_archived=show_archived)
-    ]
+    rows = []
+    for client in service.list_clients(conn, include_archived=show_archived):
+        accounts = service.list_accounts(conn, client.id)
+        rows.append({"client": client, "accounts": accounts, "ready": bool(accounts)})
     return templates.TemplateResponse(
         request,
         "clients_list.html",

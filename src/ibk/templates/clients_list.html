@@ -22,6 +22,7 @@
     <thead>
         <tr>
             <th>Name</th>
+            <th>Bank / Credit accounts</th>
             <th>Statement dates</th>
             <th>Upload</th>
             <th>Status</th>
@@ -32,6 +33,13 @@
         {% for row in rows %}
         <tr>
             <td><a href="/clients/{{ row.client.id }}">{{ row.client.name }}</a></td>
+            <td>
+                {% for account in row.accounts %}
+                {{ account.name }} <small>({{ account.account_type }}, ****{{ account.last4 }})</small><br>
+                {% else %}
+                <small>None</small>
+                {% endfor %}
+            </td>
             <td>{{ date_input_formats[row.client.date_input_format] }}</td>
             <td>
                 {% if row.ready %}

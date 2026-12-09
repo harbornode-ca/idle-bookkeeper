@@ -41,6 +41,40 @@ def test_main_page_lists_clients(http):
     assert "No clients yet" not in response.text
 
 
+def test_main_page_lists_configured_accounts(http):
+    add_client(http)
+    add_account(http, name="TD Chequing")
+
+    response = http.get("/")
+
+    assert "TD Chequing" in response.text
+    assert "****1234" in response.text
+
+
+def test_show_archived_renders_archived_clients(http):
+    add_client(http)
+    add_account(http, name="TD Chequing")
+    http.post("/clients/1/archive", follow_redirects=False)
+
+    response = http.get("/?show_archived=1")
+
+    assert response.status_code == 200
+    assert "Acme Ltd" in response.text
+    assert "TD Chequing" in response.text
+    assert ">Archived<" in response.text
+
+
+def test_show_archived_renders_client_with_archived_account(http):
+    add_client(http)
+    add_account(http, name="TD Chequing")
+    http.post("/clients/1/accounts/1/archive", follow_redirects=False)
+    http.post("/clients/1/archive", follow_redirects=False)
+
+    response = http.get("/?show_archived=1")
+
+    assert response.status_code == 200
+
+
 def test_main_page_shows_empty_state(http):
     response = http.get("/")
 
