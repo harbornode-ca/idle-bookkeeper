@@ -1,9 +1,13 @@
-# Copy to config.toml and fill in. config.toml is git-ignored and must never be committed.
+# Copy to config.toml (or testing/config.toml for development) and fill in.
+# config.toml is git-ignored and must never be committed.
 
 [general]
 database-dir = "/opt/ibk"
 upload-dir = "/opt/ibk/uploads"
 date-format = "YYYY-MM-DD"        # or "DD-MM-YYYY"
+
+host = "127.0.0.1"
+port = 8888
 
 openai-compatible = true
 # anthropic-compatible = false

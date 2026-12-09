@@ -1,0 +1,9 @@
+header nav .brand {
+    font-weight: 700;
+    font-size: 1.25rem;
+}
+
+footer {
+    margin-top: 2rem;
+    color: var(--pico-muted-color);
+}

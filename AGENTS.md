@@ -19,14 +19,19 @@
 
 ## Key Rules
 
-- **Acc Type** is `Bank` or `Credit` (credit card or line of credit).
-- **Export rows:** bank payments and credit purchases/credits. Bank deposits and card/line-of-credit payments are excluded as transfers.
+- **Accounts** are per client: a bank or credit account with a name, type, currency (default CAD), and last 4 digits. Each statement belongs to one account.
+- **Acc Type** is `Bank` or `Credit` (credit card or line of credit). It comes from the account. Auto-detection is the default when a statement is uploaded, and the user can override it.
+- **Export rows:** bank payments and credit purchases/credits. Bank deposits and card/line-of-credit payments are excluded as transfers. Payments are matched by keyword rules (for example `PYMT`, `PAYMENT`, `THANK YOU`, `MONEY ACCOUNT`), with a manual override. A negative card row that matches no keyword is flagged for review, not dropped.
 - **Amount sign:** bank payments export positive. Credit rows are multiplied by -1, so purchases are negative and refunds positive.
-- **CSV columns:** `Date, Vendor, Exp Acc, Acc Type, Amount, Currency`
-- **Date format** comes from `date-format` in `config.toml`: `YYYY-MM-DD` (default) or `DD-MM-YYYY`.
+- **Amount and Currency** are in the account's currency, not the merchant's. The merchant's original amount and currency, plus auth#, ref#, and similar identifiers, go in **Notes**.
+- **CSV columns:** `Date, Vendor, Exp Acc, Acc Type, Amount, Currency, Notes`
+- **Date format** comes from `date-format` in `config.toml`: `YYYY-MM-DD` (default) or `DD-MM-YYYY`. Input date format is per client, auto-detected by default.
+- **Statement dates** are `dd/mm` with no year. The year is inferred from the statement date.
+- **Reconciliation:** parsed purchases and payments must match the statement summary totals. Mismatches are flagged, not exported.
 - **Expense accounts** are per client, seeded from CRA T2125 categories and editable.
-- **Currency** defaults to CAD, is read from the document when present, and can be overridden per statement.
+- **Currency** defaults to CAD. It's read from the document when present, and can be overridden per account or statement.
 - **Cheques** can be single or several per page. Each cheque becomes one transaction.
+- **Running the app:** `uv run ibk --config ./testing/config.toml`. Default host `127.0.0.1`, port `8888`.
 - Never commit real config files, uploads, or databases. `testing/` holds the test database and dev config.
 
 ## Project Files

@@ -1,0 +1,43 @@
+from ibk.db import connect, migrate
+
+
+def test_migrate_creates_schema_and_records_version(tmp_path):
+    connection = connect(tmp_path / "db" / "ibk.db")
+    try:
+        applied = migrate(connection)
+
+        tables = {
+            row["name"]
+            for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        }
+        versions = [row["version"] for row in connection.execute("SELECT version FROM schema_version")]
+    finally:
+        connection.close()
+
+    assert applied == 1
+    assert "app_info" in tables
+    assert versions == [1]
+
+
+def test_migrate_is_idempotent(tmp_path):
+    path = tmp_path / "ibk.db"
+    connection = connect(path)
+    try:
+        migrate(connection)
+        applied = migrate(connection)
+        count = connection.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0]
+    finally:
+        connection.close()
+
+    assert applied == 1
+    assert count == 1
+
+
+def test_connect_enables_foreign_keys(tmp_path):
+    connection = connect(tmp_path / "ibk.db")
+    try:
+        enabled = connection.execute("PRAGMA foreign_keys").fetchone()[0]
+    finally:
+        connection.close()
+
+    assert enabled == 1

@@ -4,22 +4,23 @@ IBK takes client bank statements and cheque images, matches each transaction to 
 
 ## Status
 
-Version 0.0.1: project scaffold only. No application features are implemented yet. See `project-overview.md` for progress and `version-history.md` for changes.
+Version 0.0.1 (scaffold). Milestone M1 (foundation) is complete in the unreleased 0.1.0 work: the CLI, configuration, database migrations, and base web layout. See `project-overview.md` for progress and `version-history.md` for changes.
 
 ## Planned Features (0.1.0)
 
-- Clients, vendors, and expense accounts (add, edit, remove). Each client gets a chart of expense accounts seeded from CRA T2125 categories.
+- Clients, per-client accounts (bank or credit, with currency and last 4 digits), vendors, and expense accounts. Each client gets a chart of expense accounts seeded from the CRA T2125 categories.
 - Upload of bank statement PDFs (digital and scanned) and cheque images (single or several per page, single or batch).
 - AI OCR, including handwriting, through an OpenAI-compatible API.
-- Automatic detection of account type (`Bank` or `Credit`) and currency (default CAD).
+- Automatic detection of account type (`Bank` or `Credit`) and currency (default CAD), with per-statement overrides.
 - Matching of transactions to vendors and expense accounts by alias rules, then embeddings.
-- CSV export with columns `Date, Vendor, Exp Acc, Acc Type, Amount, Currency`.
+- CSV export with columns `Date, Vendor, Exp Acc, Acc Type, Amount, Currency, Notes`.
 
 ## Export Rules
 
 - Bank payments export as positive amounts. Bank deposits are excluded.
 - Credit (credit card or line of credit) rows are multiplied by -1, so purchases are negative and refunds positive.
-- Card and line-of-credit payments are excluded as transfers.
+- Card and line-of-credit payments are excluded as transfers, using keyword rules (for example `PYMT`, `PAYMENT`, `THANK YOU`) with a manual override.
+- Amount and Currency are in the account's currency. The merchant's original amount, currency, and reference numbers go in Notes.
 
 ## Requirements
 
@@ -34,21 +35,33 @@ uv sync
 cp config.example.toml config.toml   # then edit config.toml
 ```
 
+## Running
+
+```bash
+uv run ibk --config ./testing/config.toml
+```
+
+If `--config` is omitted, IBK reads `./config.toml`. The web app then runs at `http://127.0.0.1:8888`. Check it with `http://127.0.0.1:8888/health`.
+
+On startup, IBK creates the database directory, the upload directory, and the SQLite database, and applies any pending migrations.
+
 ## Configuration
 
 Settings live in `config.toml` (never committed). See `config.example.toml`.
 
-| Key | Description |
-|---|---|
-| `database-dir` | Directory holding the SQLite database |
-| `upload-dir` | Directory for uploaded statements and cheque images |
-| `date-format` | `YYYY-MM-DD` (default) or `DD-MM-YYYY` |
-| `openai-compatible` | Use the OpenAI-compatible API client |
-| `anthropic-compatible` | Reserved for future use |
-| `api-endpoint` | API base URL |
-| `api-key` | API key |
-| `ocr-model` | Vision model used for OCR |
-| `embedding-model` | Embedding model used for matching |
+| Key | Default | Description |
+|---|---|---|
+| `database-dir` | required | Directory holding the SQLite database (`ibk.db`) |
+| `upload-dir` | required | Directory for uploaded statements and cheque images |
+| `date-format` | `YYYY-MM-DD` | Export date format: `YYYY-MM-DD` or `DD-MM-YYYY` |
+| `host` | `127.0.0.1` | Address the web server binds to |
+| `port` | `8888` | Port the web server listens on |
+| `openai-compatible` | `true` | Use the OpenAI-compatible API client |
+| `anthropic-compatible` | `false` | Reserved for future use |
+| `api-endpoint` | `https://openrouter.ai/api/v1` | API base URL |
+| `api-key` | `""` | API key |
+| `ocr-model` | `""` | Vision model used for OCR |
+| `embedding-model` | `""` | Embedding model used for matching |
 
 ## Development
 
