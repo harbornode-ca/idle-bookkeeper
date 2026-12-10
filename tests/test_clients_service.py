@@ -16,8 +16,8 @@ def conn(tmp_path):
         connection.close()
 
 
-def make_client(conn, name="Acme Ltd", fmt="auto"):
-    return service.create_client(conn, name, fmt)
+def make_client(conn, name="Acme Ltd"):
+    return service.create_client(conn, name)
 
 
 def test_create_client_seeds_t2125_expense_accounts(conn):
@@ -38,13 +38,12 @@ def test_seed_excludes_cca_and_net_income_lines():
     assert "9369" not in lines
 
 
-def test_create_client_stores_fields(conn):
-    client_id = make_client(conn, "  Acme Ltd  ", "DD/MM")
+def test_create_client_stores_trimmed_name(conn):
+    client_id = make_client(conn, "  Acme Ltd  ")
 
     client = service.get_client(conn, client_id)
 
     assert client.name == "Acme Ltd"
-    assert client.date_input_format == "DD/MM"
     assert client.archived is False
 
 
@@ -62,26 +61,55 @@ def test_blank_and_long_names_are_rejected(conn):
         make_client(conn, "x" * 121)
 
 
-def test_invalid_date_input_format_is_rejected(conn):
-    with pytest.raises(ValidationError, match="date input format"):
-        make_client(conn, "Acme", "YYYY")
-
-
-def test_update_client(conn):
+def test_rename_client(conn):
     client_id = make_client(conn)
 
-    service.update_client(conn, client_id, "Acme Corp", "MM/DD")
+    service.rename_client(conn, client_id, "Acme Corp")
 
-    client = service.get_client(conn, client_id)
-    assert (client.name, client.date_input_format) == ("Acme Corp", "MM/DD")
+    assert service.get_client(conn, client_id).name == "Acme Corp"
 
 
-def test_update_client_can_keep_its_own_name(conn):
+def test_rename_client_can_keep_its_own_name(conn):
     client_id = make_client(conn)
 
-    service.update_client(conn, client_id, "Acme Ltd", "auto")
+    service.rename_client(conn, client_id, "Acme Ltd")
 
     assert service.get_client(conn, client_id).name == "Acme Ltd"
+
+
+def test_rename_client_rejects_another_clients_name(conn):
+    make_client(conn, "Acme Ltd")
+    other = make_client(conn, "Other Co")
+
+    with pytest.raises(ValidationError, match="already exists"):
+        service.rename_client(conn, other, "acme ltd")
+
+
+def test_account_date_format_defaults_to_auto(conn):
+    client_id = make_client(conn)
+
+    service.create_account(conn, client_id, "Chequing", "Bank", "CAD", "1234")
+
+    assert service.list_accounts(conn, client_id)[0].date_input_format == "auto"
+
+
+def test_account_date_format_is_stored_and_updated(conn):
+    client_id = make_client(conn)
+    account_id = service.create_account(
+        conn, client_id, "Chequing", "Bank", "CAD", "1234", "DD/MM"
+    )
+    assert service.list_accounts(conn, client_id)[0].date_input_format == "DD/MM"
+
+    service.update_account(conn, client_id, account_id, "Chequing", "Bank", "CAD", "1234", "MM/DD")
+
+    assert service.list_accounts(conn, client_id)[0].date_input_format == "MM/DD"
+
+
+def test_invalid_account_date_format_is_rejected(conn):
+    client_id = make_client(conn)
+
+    with pytest.raises(ValidationError, match="date input format"):
+        service.create_account(conn, client_id, "Chequing", "Bank", "CAD", "1234", "YYYY")
 
 
 def test_missing_client_is_not_found(conn):

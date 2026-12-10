@@ -13,13 +13,37 @@ footer {
     font-weight: 600;
 }
 
-td.actions {
+td.actions,
+th.actions {
     white-space: nowrap;
+    text-align: right;
 }
 
 td.actions form {
     display: inline-block;
     margin: 0 0.25rem 0 0;
+}
+
+.title-actions {
+    font-size: 0.5em;
+    font-weight: 400;
+}
+
+.title-actions form {
+    display: inline;
+}
+
+.link-button {
+    display: inline;
+    width: auto;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--pico-primary);
+    text-decoration: underline;
+    font-size: inherit;
+    cursor: pointer;
 }
 
 td.actions form button {

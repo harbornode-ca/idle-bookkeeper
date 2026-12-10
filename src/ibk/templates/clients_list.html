@@ -22,7 +22,7 @@
         <tr>
             <th>Name</th>
             <th>Status</th>
-            <th></th>
+            <th class="actions"></th>
         </tr>
     </thead>
     <tbody>
@@ -30,7 +30,13 @@
         <tr>
             <td>{{ client.name }}</td>
             <td>{% if client.archived %}Archived{% else %}Active{% endif %}</td>
-            <td class="actions"><a role="button" href="/clients/{{ client.id }}">Open</a></td>
+            <td class="actions">
+                <form method="post" action="/clients/{{ client.id }}/{{ 'restore' if client.archived else 'archive' }}">
+                    <input type="hidden" name="show_archived" value="{{ '1' if show_archived else '' }}">
+                    <button type="submit" class="secondary outline">{{ 'Activate' if client.archived else 'Archive' }}</button>
+                </form>
+                <a role="button" href="/clients/{{ client.id }}">Open</a>
+            </td>
         </tr>
         {% endfor %}
     </tbody>
@@ -48,13 +54,6 @@
         <form method="post" action="/clients">
             <label>Name
                 <input name="name" value="{{ form.name }}" required maxlength="120" autofocus>
-            </label>
-            <label>Statement dates
-                <select name="date_input_format">
-                    {% for value, label in date_input_formats.items() %}
-                    <option value="{{ value }}" {% if value == form.date_input_format %}selected{% endif %}>{{ label }}</option>
-                    {% endfor %}
-                </select>
             </label>
             <footer class="dialog-actions">
                 <button type="button" class="secondary outline" data-close-dialog>Cancel</button>

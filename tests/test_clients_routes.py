@@ -50,17 +50,57 @@ def test_create_client_with_blank_name_shows_error(client):
     assert "Client name is required." in response.text
 
 
-def test_update_client_details(client):
+def test_account_statement_date_format_is_set_per_account(client):
+    create_client(client)
+    client.post(
+        "/clients/1/accounts",
+        data={
+            "name": "Visa",
+            "account_type": "Credit",
+            "currency": "CAD",
+            "last4": "8127",
+            "date_input_format": "DD/MM",
+        },
+        follow_redirects=False,
+    )
+
+    text = client.get("/clients/1/accounts").text
+
+    assert '<option value="DD/MM" selected>' in text
+
+
+def test_rename_client(client):
     create_client(client)
 
     response = client.post(
-        "/clients/1",
-        data={"name": "Acme Corp", "date_input_format": "DD/MM"},
+        "/clients/1/rename",
+        data={"name": "Acme Corp"},
         follow_redirects=False,
     )
 
     assert response.status_code == 303
     assert "Acme Corp" in client.get("/clients/1").text
+
+
+def test_rename_conflict_reopens_rename_dialog(client):
+    create_client(client, name="Acme Ltd")
+    create_client(client, name="Other Co")
+
+    response = client.post("/clients/2/rename", data={"name": "acme ltd"}, follow_redirects=False)
+
+    assert response.status_code == 400
+    assert '<dialog id="rename-client" open>' in response.text
+    assert "already exists" in response.text
+
+
+def test_overview_has_rename_link_and_no_settings_section(client):
+    create_client(client)
+
+    text = client.get("/clients/1").text
+
+    assert 'data-open-dialog="rename-client"' in text
+    assert 'id="settings"' not in text
+    assert "Statement dates" not in text
 
 
 def test_add_account_and_show_it(client):

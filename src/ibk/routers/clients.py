@@ -31,8 +31,7 @@ def render_clients_page(
         {
             "clients": service.list_clients(conn, include_archived=show_archived),
             "show_archived": show_archived,
-            "date_input_formats": service.DATE_INPUT_FORMATS,
-            "form": form or {"name": "", "date_input_format": "auto"},
+            "form": form or {"name": ""},
             "error": error,
         },
         status_code=status,
@@ -46,7 +45,7 @@ def render_overview(
     *,
     results: list[dict[str, object]] | None = None,
     error: str | None = None,
-    settings_error: str | None = None,
+    rename_error: str | None = None,
     status: int = 200,
 ) -> Response:
     client = service.get_client(conn, client_id)
@@ -69,11 +68,10 @@ def render_overview(
             "expense_count": len(service.list_expense_accounts(conn, client_id)),
             "vendor_count": len(vendors_service.list_vendors(conn, client_id)),
             "statement_counts": counts,
-            "date_input_formats": service.DATE_INPUT_FORMATS,
             "max_upload_mb": request.app.state.config.max_upload_mb,
             "results": results or [],
             "error": error,
-            "settings_error": settings_error,
+            "rename_error": rename_error,
         },
         status_code=status,
     )
@@ -95,6 +93,7 @@ def render_accounts(
             "section": "accounts",
             "accounts": service.list_accounts(conn, client_id, include_archived=True),
             "account_types": service.ACCOUNT_TYPES,
+            "date_input_formats": service.DATE_INPUT_FORMATS,
             "error": error,
         },
         status_code=status,
@@ -137,17 +136,16 @@ def clients_page(
 def create_client(
     request: Request,
     name: str = Form(""),
-    date_input_format: str = Form("auto"),
     conn: sqlite3.Connection = Depends(get_db),
 ) -> Response:
     try:
-        client_id = service.create_client(conn, name, date_input_format)
+        client_id = service.create_client(conn, name)
     except ValidationError as exc:
         return render_clients_page(
             request,
             conn,
             error=str(exc),
-            form={"name": name, "date_input_format": date_input_format},
+            form={"name": name},
             status=400,
         )
     return RedirectResponse(f"/clients/{client_id}", status_code=303)
@@ -162,36 +160,46 @@ def overview_page(
     return render_overview(request, conn, client_id)
 
 
-@router.post("/{client_id}")
-def update_client(
+@router.post("/{client_id}/rename")
+def rename_client(
     request: Request,
     client_id: int,
     name: str = Form(""),
-    date_input_format: str = Form("auto"),
     conn: sqlite3.Connection = Depends(get_db),
 ) -> Response:
     try:
-        service.update_client(conn, client_id, name, date_input_format)
+        service.rename_client(conn, client_id, name)
     except ValidationError as exc:
-        return render_overview(request, conn, client_id, settings_error=str(exc), status=400)
+        return render_overview(request, conn, client_id, rename_error=str(exc), status=400)
     return RedirectResponse(f"/clients/{client_id}", status_code=303)
 
 
 @router.post("/{client_id}/archive")
-def archive_client(client_id: int, conn: sqlite3.Connection = Depends(get_db)) -> RedirectResponse:
+def archive_client(
+    client_id: int,
+    show_archived: str = Form(""),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> RedirectResponse:
     service.set_client_archived(conn, client_id, True)
-    return RedirectResponse("/", status_code=303)
+    return RedirectResponse(_list_url(show_archived), status_code=303)
 
 
 @router.post("/{client_id}/restore")
 def restore_client(
-    request: Request, client_id: int, conn: sqlite3.Connection = Depends(get_db)
+    request: Request,
+    client_id: int,
+    show_archived: str = Form(""),
+    conn: sqlite3.Connection = Depends(get_db),
 ) -> Response:
     try:
         service.set_client_archived(conn, client_id, False)
     except ValidationError as exc:
         return render_clients_page(request, conn, show_archived=True, error=str(exc), status=400)
-    return RedirectResponse(f"/clients/{client_id}", status_code=303)
+    return RedirectResponse(_list_url(show_archived), status_code=303)
+
+
+def _list_url(show_archived: str) -> str:
+    return "/?show_archived=1" if show_archived == "1" else "/"
 
 
 @router.get("/{client_id}/accounts", response_class=HTMLResponse)
@@ -211,10 +219,13 @@ def create_account(
     account_type: str = Form("Bank"),
     currency: str = Form("CAD"),
     last4: str = Form(""),
+    date_input_format: str = Form("auto"),
     conn: sqlite3.Connection = Depends(get_db),
 ) -> Response:
     try:
-        service.create_account(conn, client_id, name, account_type, currency, last4)
+        service.create_account(
+            conn, client_id, name, account_type, currency, last4, date_input_format
+        )
     except ValidationError as exc:
         return render_accounts(request, conn, client_id, error=str(exc), status=400)
     return RedirectResponse(f"/clients/{client_id}/accounts", status_code=303)
@@ -229,10 +240,13 @@ def update_account(
     account_type: str = Form("Bank"),
     currency: str = Form("CAD"),
     last4: str = Form(""),
+    date_input_format: str = Form("auto"),
     conn: sqlite3.Connection = Depends(get_db),
 ) -> Response:
     try:
-        service.update_account(conn, client_id, account_id, name, account_type, currency, last4)
+        service.update_account(
+            conn, client_id, account_id, name, account_type, currency, last4, date_input_format
+        )
     except ValidationError as exc:
         return render_accounts(request, conn, client_id, error=str(exc), status=400)
     return RedirectResponse(f"/clients/{client_id}/accounts", status_code=303)

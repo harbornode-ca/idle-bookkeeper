@@ -39,17 +39,11 @@ class NotFoundError(LookupError):
 class Client:
     id: int
     name: str
-    date_input_format: str
     archived: bool
 
     @classmethod
     def from_row(cls, row: sqlite3.Row) -> Client:
-        return cls(
-            id=row["id"],
-            name=row["name"],
-            date_input_format=row["date_input_format"],
-            archived=bool(row["archived"]),
-        )
+        return cls(id=row["id"], name=row["name"], archived=bool(row["archived"]))
 
 
 @dataclass(frozen=True)
@@ -60,6 +54,7 @@ class Account:
     account_type: str
     currency: str
     last4: str
+    date_input_format: str
     archived: bool
 
     @classmethod
@@ -71,6 +66,7 @@ class Account:
             account_type=row["account_type"],
             currency=row["currency"],
             last4=row["last4"],
+            date_input_format=row["date_input_format"],
             archived=bool(row["archived"]),
         )
 
@@ -95,7 +91,7 @@ class ExpenseAccount:
 
 
 def list_clients(conn: sqlite3.Connection, include_archived: bool = False) -> list[Client]:
-    sql = "SELECT id, name, date_input_format, archived FROM clients"
+    sql = "SELECT id, name, archived FROM clients"
     if not include_archived:
         sql += " WHERE archived = 0"
     sql += " ORDER BY name COLLATE NOCASE"
@@ -104,7 +100,7 @@ def list_clients(conn: sqlite3.Connection, include_archived: bool = False) -> li
 
 def get_client(conn: sqlite3.Connection, client_id: int) -> Client:
     row = conn.execute(
-        "SELECT id, name, date_input_format, archived FROM clients WHERE id = ?",
+        "SELECT id, name, archived FROM clients WHERE id = ?",
         (client_id,),
     ).fetchone()
     if row is None:
@@ -112,16 +108,12 @@ def get_client(conn: sqlite3.Connection, client_id: int) -> Client:
     return Client.from_row(row)
 
 
-def create_client(conn: sqlite3.Connection, name: str, date_input_format: str = "auto") -> int:
+def create_client(conn: sqlite3.Connection, name: str) -> int:
     name = clean_name(name, "Client name")
-    date_input_format = _clean_date_input_format(date_input_format)
     _check_unique(conn, "clients", name)
 
     with conn:
-        cursor = conn.execute(
-            "INSERT INTO clients (name, date_input_format) VALUES (?, ?)",
-            (name, date_input_format),
-        )
+        cursor = conn.execute("INSERT INTO clients (name) VALUES (?)", (name,))
         client_id = cursor.lastrowid
         conn.executemany(
             "INSERT INTO expense_accounts (client_id, name, t2125_line) VALUES (?, ?, ?)",
@@ -130,19 +122,13 @@ def create_client(conn: sqlite3.Connection, name: str, date_input_format: str = 
     return client_id
 
 
-def update_client(
-    conn: sqlite3.Connection, client_id: int, name: str, date_input_format: str
-) -> None:
+def rename_client(conn: sqlite3.Connection, client_id: int, name: str) -> None:
     get_client(conn, client_id)
     name = clean_name(name, "Client name")
-    date_input_format = _clean_date_input_format(date_input_format)
     _check_unique(conn, "clients", name, exclude_id=client_id)
 
     with conn:
-        conn.execute(
-            "UPDATE clients SET name = ?, date_input_format = ? WHERE id = ?",
-            (name, date_input_format, client_id),
-        )
+        conn.execute("UPDATE clients SET name = ? WHERE id = ?", (name, client_id))
 
 
 def set_client_archived(conn: sqlite3.Connection, client_id: int, archived: bool) -> None:
@@ -153,7 +139,7 @@ def list_accounts(
     conn: sqlite3.Connection, client_id: int, include_archived: bool = False
 ) -> list[Account]:
     sql = (
-        "SELECT id, client_id, name, account_type, currency, last4, archived "
+        "SELECT id, client_id, name, account_type, currency, last4, date_input_format, archived "
         "FROM accounts WHERE client_id = ?"
     )
     if not include_archived:
@@ -169,18 +155,20 @@ def create_account(
     account_type: str,
     currency: str,
     last4: str,
+    date_input_format: str = "auto",
 ) -> int:
     get_client(conn, client_id)
-    name, account_type, currency, last4 = _clean_account_fields(
-        name, account_type, currency, last4
+    name, account_type, currency, last4, date_input_format = _clean_account_fields(
+        name, account_type, currency, last4, date_input_format
     )
     _check_unique(conn, "accounts", name, client_id=client_id)
 
     with conn:
         cursor = conn.execute(
-            "INSERT INTO accounts (client_id, name, account_type, currency, last4) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (client_id, name, account_type, currency, last4),
+            "INSERT INTO accounts "
+            "(client_id, name, account_type, currency, last4, date_input_format) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (client_id, name, account_type, currency, last4, date_input_format),
         )
     return cursor.lastrowid
 
@@ -193,18 +181,19 @@ def update_account(
     account_type: str,
     currency: str,
     last4: str,
+    date_input_format: str = "auto",
 ) -> None:
     _require(conn, "accounts", account_id, client_id)
-    name, account_type, currency, last4 = _clean_account_fields(
-        name, account_type, currency, last4
+    name, account_type, currency, last4, date_input_format = _clean_account_fields(
+        name, account_type, currency, last4, date_input_format
     )
     _check_unique(conn, "accounts", name, client_id=client_id, exclude_id=account_id)
 
     with conn:
         conn.execute(
-            "UPDATE accounts SET name = ?, account_type = ?, currency = ?, last4 = ? "
-            "WHERE id = ? AND client_id = ?",
-            (name, account_type, currency, last4, account_id, client_id),
+            "UPDATE accounts SET name = ?, account_type = ?, currency = ?, last4 = ?, "
+            "date_input_format = ? WHERE id = ? AND client_id = ?",
+            (name, account_type, currency, last4, date_input_format, account_id, client_id),
         )
 
 
@@ -282,8 +271,8 @@ def _clean_date_input_format(value: str) -> str:
 
 
 def _clean_account_fields(
-    name: str, account_type: str, currency: str, last4: str
-) -> tuple[str, str, str, str]:
+    name: str, account_type: str, currency: str, last4: str, date_input_format: str
+) -> tuple[str, str, str, str, str]:
     name = clean_name(name, "Account name")
     if account_type not in ACCOUNT_TYPES:
         raise ValidationError("Account type must be Bank or Credit.")
@@ -296,7 +285,8 @@ def _clean_account_fields(
     if not _LAST4_PATTERN.fullmatch(last4):
         raise ValidationError("Last 4 digits must be exactly four digits.")
 
-    return name, account_type, currency, last4
+    date_input_format = _clean_date_input_format(date_input_format)
+    return name, account_type, currency, last4, date_input_format
 
 
 def _check_unique(

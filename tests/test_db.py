@@ -14,11 +14,11 @@ def test_migrate_creates_schema_and_records_version(tmp_path):
     finally:
         connection.close()
 
-    assert applied == 4
+    assert applied == 5
     assert "app_info" in tables
     assert {"clients", "accounts", "expense_accounts", "vendors", "vendor_aliases"} <= tables
     assert {"statements", "jobs"} <= tables
-    assert versions == [1, 2, 3, 4]
+    assert versions == [1, 2, 3, 4, 5]
 
 
 def test_migrate_is_idempotent(tmp_path):
@@ -31,8 +31,8 @@ def test_migrate_is_idempotent(tmp_path):
     finally:
         connection.close()
 
-    assert applied == 4
-    assert count == 4
+    assert applied == 5
+    assert count == 5
 
 
 def test_connect_enables_foreign_keys(tmp_path):

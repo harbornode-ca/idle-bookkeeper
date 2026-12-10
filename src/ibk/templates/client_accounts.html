@@ -21,6 +21,7 @@
                 <th>Type</th>
                 <th>Currency</th>
                 <th>Last 4</th>
+                <th>Statement dates</th>
                 <th>Status</th>
                 <th></th>
             </tr>
@@ -38,6 +39,13 @@
                 </td>
                 <td><input form="account-{{ account.id }}" name="currency" value="{{ account.currency }}" maxlength="3" size="5"></td>
                 <td><input form="account-{{ account.id }}" name="last4" value="{{ account.last4 }}" maxlength="4" size="5" inputmode="numeric"></td>
+                <td>
+                    <select form="account-{{ account.id }}" name="date_input_format">
+                        {% for value, label in date_input_formats.items() %}
+                        <option value="{{ value }}" {% if value == account.date_input_format %}selected{% endif %}>{{ label }}</option>
+                        {% endfor %}
+                    </select>
+                </td>
                 <td>{% if account.archived %}Archived{% else %}Active{% endif %}</td>
                 <td class="actions">
                     <form id="account-{{ account.id }}" method="post" action="/clients/{{ client.id }}/accounts/{{ account.id }}"></form>
@@ -73,6 +81,13 @@
                 </label>
                 <label>Last 4 digits
                     <input name="last4" required maxlength="4" inputmode="numeric" pattern="[0-9]{4}">
+                </label>
+                <label>Statement dates
+                    <select name="date_input_format">
+                        {% for value, label in date_input_formats.items() %}
+                        <option value="{{ value }}">{{ label }}</option>
+                        {% endfor %}
+                    </select>
                 </label>
             </div>
             <button type="submit">Add account</button>

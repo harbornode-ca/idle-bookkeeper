@@ -43,6 +43,41 @@ def test_main_page_table_has_name_status_and_open(http):
     assert 'role="button" href="/clients/1">Open</a>' in text
 
 
+def test_main_page_archive_button_is_left_of_open(http):
+    add_client(http)
+
+    text = http.get("/").text
+
+    assert 'action="/clients/1/archive"' in text
+    assert text.index(">Archive</button>") < text.index(">Open</a>")
+
+
+def test_archive_toggle_archives_and_activates(http):
+    add_client(http)
+
+    http.post("/clients/1/archive", data={"show_archived": ""}, follow_redirects=False)
+    archived = http.get("/?show_archived=1").text
+    assert ">Activate</button>" in archived
+    assert 'action="/clients/1/restore"' in archived
+
+    response = http.post(
+        "/clients/1/restore", data={"show_archived": "1"}, follow_redirects=False
+    )
+    assert response.status_code == 303
+    assert response.headers["location"] == "/?show_archived=1"
+    assert ">Archive</button>" in http.get("/").text
+
+
+def test_archive_from_archived_view_returns_to_archived_view(http):
+    add_client(http)
+
+    response = http.post(
+        "/clients/1/archive", data={"show_archived": "1"}, follow_redirects=False
+    )
+
+    assert response.headers["location"] == "/?show_archived=1"
+
+
 def test_main_page_does_not_show_accounts_or_upload_columns(http):
     add_client(http)
     add_account(http, name="TD Chequing")
