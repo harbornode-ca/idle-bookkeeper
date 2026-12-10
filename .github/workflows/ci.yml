@@ -10,7 +10,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out
-        uses: actions/checkout@v5
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin https://github.com/${{ github.repository }}.git
+          git fetch --depth 1 origin "${{ github.sha }}"
+          git checkout --force FETCH_HEAD
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v4
