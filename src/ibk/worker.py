@@ -8,12 +8,18 @@ from pathlib import Path
 from ibk.db import connect
 from ibk.services import statements
 from ibk.services.extraction.pipeline import Extractor
+from ibk.services.matching import Matcher
 
 logger = logging.getLogger(__name__)
 
 
 def _run_process(conn: sqlite3.Connection, ctx: "WorkerContext", statement_id: int) -> None:
     statements.process_statement(conn, ctx.upload_dir, statement_id, ctx.extractor)
+    if ctx.matcher is not None:
+        try:
+            ctx.matcher(conn, statement_id)
+        except Exception:
+            logger.exception("Matching failed for statement %s", statement_id)
 
 
 HANDLERS = {
@@ -22,9 +28,12 @@ HANDLERS = {
 
 
 class WorkerContext:
-    def __init__(self, upload_dir: Path, extractor: Extractor) -> None:
+    def __init__(
+        self, upload_dir: Path, extractor: Extractor, matcher: Matcher | None = None
+    ) -> None:
         self.upload_dir = upload_dir
         self.extractor = extractor
+        self.matcher = matcher
 
 
 def recover_jobs(conn: sqlite3.Connection) -> None:
@@ -44,10 +53,11 @@ class JobWorker:
         database_path: Path,
         upload_dir: Path,
         extractor: Extractor,
+        matcher: Matcher | None = None,
         interval: float = 1.0,
     ) -> None:
         self.database_path = database_path
-        self.context = WorkerContext(upload_dir, extractor)
+        self.context = WorkerContext(upload_dir, extractor, matcher)
         self.interval = interval
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None

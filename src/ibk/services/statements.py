@@ -59,6 +59,8 @@ class Statement:
     status: str
     error: str | None
     created_at: str
+    txn_count: int = 0
+    unmatched_count: int = 0
 
     @classmethod
     def from_row(cls, row: sqlite3.Row) -> Statement:
@@ -72,12 +74,17 @@ class Statement:
             status=row["status"],
             error=row["error"],
             created_at=row["created_at"],
+            txn_count=row["txn_count"],
+            unmatched_count=row["unmatched_count"],
         )
 
 
 _STATEMENT_SELECT = (
     "SELECT s.id, s.client_id, s.account_id, a.name AS account_name, s.original_filename, "
-    "s.size_bytes, s.status, s.error, s.created_at, s.stored_path, s.sha256 "
+    "s.size_bytes, s.status, s.error, s.created_at, s.stored_path, s.sha256, "
+    "(SELECT COUNT(*) FROM transactions t WHERE t.statement_id = s.id) AS txn_count, "
+    "(SELECT COUNT(*) FROM transactions t WHERE t.statement_id = s.id AND t.excluded = 0 "
+    "AND (t.vendor_id IS NULL OR t.expense_account_id IS NULL)) AS unmatched_count "
     "FROM statements s JOIN accounts a ON a.id = s.account_id"
 )
 

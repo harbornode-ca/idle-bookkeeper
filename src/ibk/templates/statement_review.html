@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+
+{% block title %}Review - {{ statement.original_filename }}{% endblock %}
+
+{% block content %}
+<p><a href="/">&larr; Clients</a> / <a href="/clients/{{ client.id }}">{{ client.name }}</a> / <a href="/clients/{{ client.id }}/statements">Statements</a></p>
+
+<h1>{{ statement.original_filename }}</h1>
+<p>
+    <small>{{ statement.account_name }} &middot; {{ status_labels[statement.status] if status_labels is defined else statement.status }}</small>
+    {% if statement.error %}<br><small class="error">{{ statement.error }}</small>{% endif %}
+</p>
+
+{% if error %}
+<p role="alert" class="error">{{ error }}</p>
+{% endif %}
+
+<nav aria-label="Review filters">
+    <ul>
+        <li><a href="?view=all" {% if view == "all" %}aria-current="page"{% endif %}>All ({{ counts.all }})</a></li>
+        <li><a href="?view=unmatched" {% if view == "unmatched" %}aria-current="page"{% endif %}>Unmatched ({{ counts.unmatched }})</a></li>
+        <li><a href="?view=review" {% if view == "review" %}aria-current="page"{% endif %}>Needs review ({{ counts.review }})</a></li>
+        <li><a href="?view=excluded" {% if view == "excluded" %}aria-current="page"{% endif %}>Excluded ({{ counts.excluded }})</a></li>
+    </ul>
+</nav>
+
+<form method="post" action="/clients/{{ client.id }}/statements/{{ statement.id }}/rematch">
+    <button type="submit" class="secondary outline">Rematch</button>
+</form>
+
+{% if transactions %}
+<table>
+    <thead>
+        <tr>
+            <th>Date</th>
+            <th>Description</th>
+            <th>Amount</th>
+            <th>Vendor</th>
+            <th>Exp Acc</th>
+            <th>Include</th>
+            <th>Match</th>
+            <th></th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for txn in transactions %}
+        <tr>
+            <td>{{ txn.txn_date }}</td>
+            <td>
+                {{ txn.description }}
+                {% if txn.payee and txn.payee != txn.description %}<br><small>Payee: {{ txn.payee }}</small>{% endif %}
+                {% if txn.memo %}<br><small>{{ txn.memo }}</small>{% endif %}
+                {% if txn.cheque_no %}<br><small>Cheque {{ txn.cheque_no }}</small>{% endif %}
+                {% if txn.low_confidence %}<br><small class="error">Low confidence: {{ txn.confidence_notes }}</small>{% endif %}
+            </td>
+            <td>{% if txn.direction == "credit" %}-{% endif %}{{ "%.2f"|format(txn.amount_cents / 100) }}</td>
+            <td>
+                <select form="txn-{{ txn.id }}" name="vendor_id">
+                    <option value="">None</option>
+                    {% for vendor in vendors %}
+                    <option value="{{ vendor.id }}" {% if vendor.id == txn.vendor_id %}selected{% endif %}>{{ vendor.name }}</option>
+                    {% endfor %}
+                </select>
+            </td>
+            <td>
+                <select form="txn-{{ txn.id }}" name="expense_account_id">
+                    <option value="">None</option>
+                    {% for expense in expense_accounts %}
+                    <option value="{{ expense.id }}" {% if expense.id == txn.expense_account_id %}selected{% endif %}>{{ expense.name }}</option>
+                    {% endfor %}
+                </select>
+            </td>
+            <td>
+                <input form="txn-{{ txn.id }}" type="checkbox" name="included" value="1" {% if not txn.excluded %}checked{% endif %}>
+            </td>
+            <td>
+                {% if txn.excluded %}
+                <small>Excluded ({{ txn.exclude_reason }})</small>
+                {% elif txn.vendor_source or txn.expense_source %}
+                <small>
+                    {% if txn.vendor_source %}{{ txn.vendor_source }}{% if txn.match_score is not none %} {{ "%.2f"|format(txn.match_score) }}{% endif %}{% endif %}
+                    {% if txn.expense_source %}<br>{{ txn.expense_source }}{% endif %}
+                </small>
+                {% endif %}
+                {% if txn.match_notes %}<br><small class="error">{{ txn.match_notes }}</small>{% endif %}
+            </td>
+            <td class="actions">
+                <form id="txn-{{ txn.id }}" method="post" action="/clients/{{ client.id }}/statements/{{ statement.id }}/review/{{ txn.id }}">
+                    <input type="hidden" name="view" value="{{ view }}">
+                </form>
+                <button form="txn-{{ txn.id }}" type="submit">Save</button>
+            </td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% else %}
+<p>No transactions in this view.</p>
+{% endif %}
+
+<article>
+    <h2>Payment keywords</h2>
+    <p><small>Transactions containing these words are treated as payments or transfers and excluded. Changes apply on Rematch.</small></p>
+    <ul>
+        {% for keyword in keywords %}
+        <li>
+            {{ keyword.keyword }}
+            {% if keyword.client_id %}
+            <form method="post" action="/clients/{{ client.id }}/statements/{{ statement.id }}/keywords/{{ keyword.id }}/delete" class="inline-form">
+                <button type="submit" class="link-button">remove</button>
+            </form>
+            {% endif %}
+        </li>
+        {% endfor %}
+    </ul>
+    <form method="post" action="/clients/{{ client.id }}/statements/{{ statement.id }}/keywords">
+        <div class="grid">
+            <label>New keyword for this client
+                <input name="keyword" maxlength="60">
+            </label>
+        </div>
+        <button type="submit" class="secondary outline">Add keyword</button>
+    </form>
+</article>
+{% endblock %}

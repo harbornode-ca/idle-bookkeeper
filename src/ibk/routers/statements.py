@@ -133,3 +133,142 @@ def _parse_account_id(value: str) -> int:
     if not value.isdigit():
         raise ValidationError("Choose an account for these statements.")
     return int(value)
+
+
+def _render_review(
+    request: Request,
+    conn: sqlite3.Connection,
+    client_id: int,
+    statement_id: int,
+    *,
+    view: str = "all",
+    error: str | None = None,
+    status: int = 200,
+) -> Response:
+    from ibk.services import matching as matching_service
+    from ibk.services import vendors as vendors_service
+
+    statement = service.get_statement(conn, client_id, statement_id)
+    counts = matching_service.review_counts(conn, statement_id)
+    return templates.TemplateResponse(
+        request,
+        "statement_review.html",
+        {
+            "client": clients_service.get_client(conn, client_id),
+            "statement": statement,
+            "transactions": matching_service.list_review_transactions(
+                conn, client_id, statement_id, view
+            ),
+            "counts": counts,
+            "view": view,
+            "vendors": vendors_service.list_vendors(conn, client_id),
+            "expense_accounts": clients_service.list_expense_accounts(conn, client_id),
+            "keywords": matching_service.list_keywords(conn, client_id),
+            "error": error,
+            "status_labels": service.STATUS_LABELS,
+        },
+        status_code=status,
+    )
+
+
+@router.get("/{statement_id}/review", response_class=HTMLResponse)
+def review_page(
+    request: Request,
+    client_id: int,
+    statement_id: int,
+    view: str = "all",
+    conn: sqlite3.Connection = Depends(get_db),
+) -> Response:
+    return _render_review(request, conn, client_id, statement_id, view=view)
+
+
+@router.post("/{statement_id}/review/{transaction_id}")
+def assign_transaction(
+    request: Request,
+    client_id: int,
+    statement_id: int,
+    transaction_id: int,
+    view: str = Form("all"),
+    vendor_id: str = Form(""),
+    expense_account_id: str = Form(""),
+    included: str | None = Form(None),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> Response:
+    from ibk.services import matching as matching_service
+
+    try:
+        matching_service.assign_transaction(
+            conn,
+            client_id,
+            statement_id,
+            transaction_id,
+            _parse_optional_id(vendor_id, "vendor"),
+            _parse_optional_id(expense_account_id, "expense account"),
+            included == "1",
+        )
+    except ValidationError as exc:
+        return _render_review(
+            request, conn, client_id, statement_id, view=view, error=str(exc), status=400
+        )
+    return RedirectResponse(
+        f"/clients/{client_id}/statements/{statement_id}/review?view={view}", status_code=303
+    )
+
+
+@router.post("/{statement_id}/rematch")
+def rematch_statement(
+    request: Request,
+    client_id: int,
+    statement_id: int,
+    conn: sqlite3.Connection = Depends(get_db),
+) -> RedirectResponse:
+    request.app.state.matcher(conn, statement_id)
+    return RedirectResponse(
+        f"/clients/{client_id}/statements/{statement_id}/review", status_code=303
+    )
+
+
+@router.post("/{statement_id}/keywords")
+def add_keyword(
+    request: Request,
+    client_id: int,
+    statement_id: int,
+    keyword: str = Form(""),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> Response:
+    from ibk.services import matching as matching_service
+
+    try:
+        matching_service.add_keyword(conn, client_id, keyword)
+    except ValidationError as exc:
+        return _render_review(
+            request, conn, client_id, statement_id, error=str(exc), status=400
+        )
+    return RedirectResponse(
+        f"/clients/{client_id}/statements/{statement_id}/review", status_code=303
+    )
+
+
+@router.post("/{statement_id}/keywords/{keyword_id}/delete")
+def remove_keyword(
+    request: Request,
+    client_id: int,
+    statement_id: int,
+    keyword_id: int,
+    conn: sqlite3.Connection = Depends(get_db),
+) -> RedirectResponse:
+    from ibk.services import matching as matching_service
+
+    matching_service.remove_keyword(conn, client_id, keyword_id)
+    return RedirectResponse(
+        f"/clients/{client_id}/statements/{statement_id}/review", status_code=303
+    )
+
+
+def _parse_optional_id(value: str, label: str) -> int | None:
+    value = (value or "").strip()
+    if not value:
+        return None
+    if not value.isdigit():
+        raise ValidationError(f"Choose a valid {label}.")
+    return int(value)

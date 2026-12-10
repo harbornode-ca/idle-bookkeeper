@@ -1,0 +1,108 @@
+import pytest
+from fastapi.testclient import TestClient
+
+from ibk.app import create_app
+from ibk.config import Config
+from ibk.db import connect
+
+
+@pytest.fixture
+def http(tmp_path):
+    config = Config(database_dir=tmp_path / "db", upload_dir=tmp_path / "uploads")
+    with TestClient(create_app(config, start_worker=False)) as test_client:
+        test_client.post("/clients", data={"name": "Acme Ltd"})
+        test_client.post(
+            "/clients/1/accounts",
+            data={"name": "Chequing", "account_type": "Bank", "currency": "CAD", "last4": "7888"},
+        )
+        test_client.post(
+            "/clients/1/vendors",
+            data={"name": "Joe's Pizza", "default_expense_account_id": ""},
+        )
+        _insert_statement(config.database_path)
+        yield test_client
+
+
+def _insert_statement(database_path):
+    conn = connect(database_path)
+    cursor = conn.execute(
+        "INSERT INTO statements (client_id, account_id, original_filename, stored_path, "
+        "content_type, size_bytes, sha256, status) VALUES (1, 1, 'sep.pdf', 'sep.pdf', "
+        "'application/pdf', 10, 'abc', 'extracted')"
+    )
+    statement_id = cursor.lastrowid
+    cursor = conn.execute(
+        "INSERT INTO statement_periods (statement_id, position, period_start, period_end, source) "
+        "VALUES (?, 1, '2025-09-01', '2025-09-30', 'vision')",
+        (statement_id,),
+    )
+    period_id = cursor.lastrowid
+    for description, direction in [("SQ *JOES PIZZA 1234", "debit"), ("PAYROLL", "credit")]:
+        conn.execute(
+            "INSERT INTO transactions (period_id, statement_id, txn_date, description, direction, "
+            "amount_cents) VALUES (?, ?, '2025-09-05', ?, ?, 2500)",
+            (period_id, statement_id, description, direction),
+        )
+    conn.commit()
+    conn.close()
+    return statement_id
+
+
+def test_statement_list_links_to_review(http):
+    text = http.get("/clients/1/statements").text
+
+    assert 'href="/clients/1/statements/1/review">Review</a>' in text
+    assert "2 unmatched" in text
+
+
+def test_review_page_shows_transactions_and_filters(http):
+    response = http.get("/clients/1/statements/1/review")
+
+    assert response.status_code == 200
+    assert "SQ *JOES PIZZA 1234" in response.text
+    assert "All (2)" in response.text
+    assert "Unmatched (2)" in response.text
+    assert "Pizza" in response.text
+
+
+def test_rematch_excludes_deposit(http):
+    http.post("/clients/1/statements/1/rematch", follow_redirects=False)
+
+    text = http.get("/clients/1/statements/1/review?view=excluded").text
+    assert "PAYROLL" in text
+    assert "deposit" in text
+
+
+def test_manual_assignment_via_review(http):
+    http.post("/clients/1/statements/1/rematch", follow_redirects=False)
+
+    response = http.post(
+        "/clients/1/statements/1/review/1",
+        data={"view": "all", "vendor_id": "1", "expense_account_id": "", "included": "1"},
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "/clients/1/statements/1/review?view=all"
+    text = http.get("/clients/1/statements/1/review").text
+    assert "manual" in text
+
+
+def test_keyword_add_and_delete_via_review(http):
+    response = http.post(
+        "/clients/1/statements/1/keywords",
+        data={"keyword": "CAN TIRE MC"},
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 303
+    assert "CAN TIRE MC" in http.get("/clients/1/statements/1/review").text
+
+    http.post("/clients/1/statements/1/keywords/7/delete", follow_redirects=False)
+    assert "CAN TIRE MC" not in http.get("/clients/1/statements/1/review").text
+
+
+def test_review_for_missing_statement_is_not_found(http):
+    response = http.get("/clients/1/statements/999/review")
+
+    assert response.status_code == 404

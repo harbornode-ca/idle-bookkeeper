@@ -22,6 +22,10 @@
                     {% if statement.error %}<br><small class="error">{{ statement.error }}</small>{% endif %}
                 </td>
                 <td class="actions">
+                    {% if statement.txn_count %}
+                    <a role="button" class="secondary outline" href="/clients/{{ client.id }}/statements/{{ statement.id }}/review">Review</a>
+                    {% if statement.unmatched_count %}<br><small>{{ statement.unmatched_count }} unmatched</small>{% endif %}
+                    {% endif %}
                     {% if statement.status == "failed" %}
                     <form method="post" action="/clients/{{ client.id }}/statements/{{ statement.id }}/retry">
                         <button type="submit" class="secondary outline">Retry</button>

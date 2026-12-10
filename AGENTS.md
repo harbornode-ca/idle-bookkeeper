@@ -31,6 +31,7 @@
 - **Expense accounts** are per client, seeded from CRA T2125 categories and editable.
 - **Currency** defaults to CAD. It's read from the document when present, and can be overridden per account or statement.
 - **Cheques** can be single or several per page, as standalone uploads or pages inside a statement PDF. Each cheque front becomes one transaction; backs are ignored. The amount in words is cross-checked against the numerals, and unreadable fields are flagged for review.
+- **Matching** precedence: manual assignment, then alias/name rules, then embedding guesses. Manual corrections learn the description as a vendor alias and are never overwritten by a rematch. Low-score guesses and possible refunds are flagged for review, not silently accepted.
 - **Running the app:** `uv run ibk --config ./testing/config.toml`. Default host `127.0.0.1`, port `8888`.
 - Never commit real config files, uploads, or databases. `testing/` holds the test database and dev config.
 

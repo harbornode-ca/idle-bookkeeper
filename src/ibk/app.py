@@ -18,6 +18,7 @@ from ibk.routers import clients, statements, vendors
 from ibk.routers.clients import render_clients_page
 from ibk.services.clients import NotFoundError
 from ibk.services.extraction.pipeline import Extractor, make_extractor
+from ibk.services.matching import Matcher, make_matcher
 from ibk.templating import PACKAGE_DIR, templates
 from ibk.worker import JobWorker, recover_jobs
 
@@ -27,8 +28,10 @@ def create_app(
     *,
     start_worker: bool = True,
     extractor: Extractor | None = None,
+    matcher: Matcher | None = None,
 ) -> FastAPI:
     active_extractor = extractor or make_extractor(config)
+    active_matcher = matcher or make_matcher(config)
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         config.database_dir.mkdir(parents=True, exist_ok=True)
@@ -40,7 +43,7 @@ def create_app(
         finally:
             connection.close()
 
-        worker = JobWorker(config.database_path, config.upload_dir, active_extractor)
+        worker = JobWorker(config.database_path, config.upload_dir, active_extractor, active_matcher)
         app.state.worker = worker
         if start_worker:
             worker.start()
@@ -51,6 +54,7 @@ def create_app(
 
     app = FastAPI(title="IBK", version=__version__, lifespan=lifespan)
     app.state.config = config
+    app.state.matcher = active_matcher
     app.mount("/static", StaticFiles(directory=PACKAGE_DIR / "static"), name="static")
     app.include_router(clients.router)
     app.include_router(vendors.router)

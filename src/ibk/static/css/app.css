@@ -172,3 +172,7 @@ td.actions form button {
 .status-extracted {
     color: var(--pico-ins-color);
 }
+
+.inline-form {
+    display: inline;
+}
