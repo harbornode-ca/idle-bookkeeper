@@ -146,6 +146,16 @@ def test_overview_cards_show_counts_and_manage_buttons(http):
     assert 'role="button" href="/clients/1/vendors">Manage</a>' in text
 
 
+def test_overview_archive_button_is_at_bottom(http):
+    add_client(http)
+
+    text = http.get("/clients/1").text
+
+    assert ">Archive Client</button>" in text
+    assert text.index(">Archive Client</button>") > text.index('id="upload"')
+    assert "·" not in text.split("<h1>")[1].split("</h1>")[0]
+
+
 def test_overview_cards_do_not_list_accounts(http):
     add_client(http)
     add_account(http, name="TD Chequing")
