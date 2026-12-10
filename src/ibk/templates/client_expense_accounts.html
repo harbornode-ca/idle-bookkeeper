@@ -7,49 +7,94 @@
 
 <h1>Expense accounts</h1>
 
-{% if error %}
+<p>
+    {% if show_archived %}
+    <a href="/clients/{{ client.id }}/expense-accounts">Hide archived</a>
+    {% else %}
+    <a href="/clients/{{ client.id }}/expense-accounts?show_archived=1">Show archived</a>
+    {% endif %}
+</p>
+
+{% if error and not error_dialog %}
 <p role="alert" class="error">{{ error }}</p>
 {% endif %}
 
-<section>
-    <p><small>Seeded from CRA T2125 Part 4. Rename, archive, or add your own.</small></p>
-    {% if expense_accounts %}
-    <table>
-        <thead>
-            <tr>
-                <th>Name</th>
-                <th>T2125 line</th>
-                <th>Status</th>
-                <th></th>
-            </tr>
-        </thead>
-        <tbody>
-            {% for expense in expense_accounts %}
-            <tr>
-                <td><input form="expense-{{ expense.id }}" name="name" value="{{ expense.name }}" required maxlength="120"></td>
-                <td>{{ expense.t2125_line or "Custom" }}</td>
-                <td>{% if expense.archived %}Archived{% else %}Active{% endif %}</td>
-                <td class="actions">
-                    <form id="expense-{{ expense.id }}" method="post" action="/clients/{{ client.id }}/expense-accounts/{{ expense.id }}"></form>
-                    <button form="expense-{{ expense.id }}" type="submit">Save</button>
-                    <form method="post" action="/clients/{{ client.id }}/expense-accounts/{{ expense.id }}/{{ 'restore' if expense.archived else 'archive' }}">
-                        <button type="submit" class="secondary outline">{{ 'Restore' if expense.archived else 'Archive' }}</button>
-                    </form>
-                </td>
-            </tr>
-            {% endfor %}
-        </tbody>
-    </table>
-    {% endif %}
+<div class="add-account">
+    <button type="button" data-open-dialog="add-expense">Add expense account</button>
+</div>
 
+{% if expense_accounts %}
+<table class="expense-table">
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Number</th>
+            <th>Status</th>
+            <th class="actions"></th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for expense in expense_accounts %}
+        <tr>
+            <td>{{ expense.name }}</td>
+            <td>{{ expense.t2125_line or "Custom" }}</td>
+            <td>{% if expense.archived %}Archived{% else %}Active{% endif %}</td>
+            <td class="actions">
+                <form method="post" action="/clients/{{ client.id }}/expense-accounts/{{ expense.id }}/{{ 'restore' if expense.archived else 'archive' }}">
+                    <input type="hidden" name="show_archived" value="{{ '1' if show_archived else '' }}">
+                    <button type="submit" class="secondary outline">{{ 'Activate' if expense.archived else 'Archive' }}</button>
+                </form>
+                <button type="button" class="outline" data-open-dialog="edit-expense-{{ expense.id }}">Edit</button>
+            </td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% else %}
+<p>No expense accounts yet. Use Add expense account to create one.</p>
+{% endif %}
+
+<dialog id="add-expense" {% if error_dialog == "add-expense" %}open{% endif %}>
     <article>
-        <h3>Add expense account</h3>
+        <header><strong>Add expense account</strong></header>
+        {% if error_dialog == "add-expense" and error %}
+        <p role="alert" class="error">{{ error }}</p>
+        {% endif %}
         <form method="post" action="/clients/{{ client.id }}/expense-accounts">
+            <input type="hidden" name="show_archived" value="{{ '1' if show_archived else '' }}">
             <label>Name
-                <input name="name" required maxlength="120">
+                <input name="name" value="{{ add_form.name }}" required maxlength="120" autofocus>
             </label>
-            <button type="submit">Add expense account</button>
+            <footer class="dialog-actions">
+                <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
+                <button type="submit">Add expense account</button>
+            </footer>
         </form>
     </article>
-</section>
+</dialog>
+
+{% for expense in expense_accounts %}
+<dialog id="edit-expense-{{ expense.id }}" {% if error_dialog == "edit-expense-" ~ expense.id %}open{% endif %}>
+    <article>
+        <header><strong>Edit expense account</strong></header>
+        {% if error_dialog == "edit-expense-" ~ expense.id and error %}
+        <p role="alert" class="error">{{ error }}</p>
+        {% endif %}
+        <form method="post" action="/clients/{{ client.id }}/expense-accounts/{{ expense.id }}">
+            <input type="hidden" name="show_archived" value="{{ '1' if show_archived else '' }}">
+            <label>Name
+                <input name="name" value="{{ expense.name }}" required maxlength="120">
+            </label>
+            <footer class="dialog-actions">
+                <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
+                <button type="submit">Save expense account</button>
+            </footer>
+        </form>
+    </article>
+</dialog>
+{% endfor %}
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', path='js/dialogs.js') }}" defer></script>
 {% endblock %}

@@ -1,3 +1,5 @@
+import re
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -15,11 +17,9 @@ def client(tmp_path):
 
 def rent_expense_id(http):
     html = http.get("/clients/1/expense-accounts").text
-    marker = 'form="expense-'
-    for chunk in html.split(marker)[1:]:
-        expense_id = chunk.split('"', 1)[0]
-        if 'value="Rent"' in chunk:
-            return expense_id
+    for match in re.finditer(r'<dialog id="edit-expense-(\d+)"(.*?)</dialog>', html, re.S):
+        if 'value="Rent"' in match.group(2):
+            return match.group(1)
     raise AssertionError("Rent expense account not found")
 
 

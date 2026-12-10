@@ -323,6 +323,40 @@ def test_failed_add_reopens_add_dialog(http):
     assert "Account name is required." in response.text
 
 
+def test_expense_page_has_table_add_show_archived_and_dialogs(http):
+    add_client(http)
+
+    text = http.get("/clients/1/expense-accounts").text
+
+    assert "<th>Number</th>" in text
+    assert "<td>8521</td>" in text
+    assert 'data-open-dialog="add-expense"' in text
+    assert '<dialog id="add-expense"' in text
+    assert 'data-open-dialog="edit-expense-1"' in text
+    assert 'href="/clients/1/expense-accounts?show_archived=1"' in text
+
+
+def test_expense_row_buttons_put_archive_left_of_edit(http):
+    add_client(http)
+
+    text = http.get("/clients/1/expense-accounts").text
+
+    assert text.index(">Archive</button>") < text.index('data-open-dialog="edit-expense-1">Edit')
+
+
+def test_failed_expense_edit_reopens_its_dialog(http):
+    add_client(http)
+
+    response = http.post(
+        "/clients/1/expense-accounts/1",
+        data={"name": "Utilities"},
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 400
+    assert '<dialog id="edit-expense-1" open>' in response.text
+
+
 def test_breadcrumb_returns_to_main_page(http):
     add_client(http)
 

@@ -116,7 +116,10 @@ def render_expense_accounts(
     conn: sqlite3.Connection,
     client_id: int,
     *,
+    show_archived: bool = False,
     error: str | None = None,
+    error_dialog: str | None = None,
+    form: dict[str, str] | None = None,
     status: int = 200,
 ) -> Response:
     return templates.TemplateResponse(
@@ -124,14 +127,21 @@ def render_expense_accounts(
         "client_expense_accounts.html",
         {
             "client": service.get_client(conn, client_id),
-            "section": "expense",
             "expense_accounts": service.list_expense_accounts(
-                conn, client_id, include_archived=True
+                conn, client_id, include_archived=show_archived
             ),
+            "show_archived": show_archived,
             "error": error,
+            "error_dialog": error_dialog,
+            "add_form": form or {"name": ""},
         },
         status_code=status,
     )
+
+
+def _expense_url(client_id: int, show_archived: str) -> str:
+    base = f"/clients/{client_id}/expense-accounts"
+    return f"{base}?show_archived=1" if show_archived == "1" else base
 
 
 @router.get("", response_class=HTMLResponse)
@@ -341,9 +351,10 @@ def _accounts_url(client_id: int, show_archived: str) -> str:
 def expense_accounts_page(
     request: Request,
     client_id: int,
+    show_archived: bool = False,
     conn: sqlite3.Connection = Depends(get_db),
 ) -> Response:
-    return render_expense_accounts(request, conn, client_id)
+    return render_expense_accounts(request, conn, client_id, show_archived=show_archived)
 
 
 @router.post("/{client_id}/expense-accounts")
@@ -351,13 +362,23 @@ def create_expense_account(
     request: Request,
     client_id: int,
     name: str = Form(""),
+    show_archived: str = Form(""),
     conn: sqlite3.Connection = Depends(get_db),
 ) -> Response:
     try:
         service.create_expense_account(conn, client_id, name)
     except ValidationError as exc:
-        return render_expense_accounts(request, conn, client_id, error=str(exc), status=400)
-    return RedirectResponse(f"/clients/{client_id}/expense-accounts", status_code=303)
+        return render_expense_accounts(
+            request,
+            conn,
+            client_id,
+            show_archived=show_archived == "1",
+            error=str(exc),
+            error_dialog="add-expense",
+            form={"name": name},
+            status=400,
+        )
+    return RedirectResponse(_expense_url(client_id, show_archived), status_code=303)
 
 
 @router.post("/{client_id}/expense-accounts/{expense_account_id}")
@@ -366,21 +387,33 @@ def update_expense_account(
     client_id: int,
     expense_account_id: int,
     name: str = Form(""),
+    show_archived: str = Form(""),
     conn: sqlite3.Connection = Depends(get_db),
 ) -> Response:
     try:
         service.update_expense_account(conn, client_id, expense_account_id, name)
     except ValidationError as exc:
-        return render_expense_accounts(request, conn, client_id, error=str(exc), status=400)
-    return RedirectResponse(f"/clients/{client_id}/expense-accounts", status_code=303)
+        return render_expense_accounts(
+            request,
+            conn,
+            client_id,
+            show_archived=show_archived == "1",
+            error=str(exc),
+            error_dialog=f"edit-expense-{expense_account_id}",
+            status=400,
+        )
+    return RedirectResponse(_expense_url(client_id, show_archived), status_code=303)
 
 
 @router.post("/{client_id}/expense-accounts/{expense_account_id}/archive")
 def archive_expense_account(
-    client_id: int, expense_account_id: int, conn: sqlite3.Connection = Depends(get_db)
+    client_id: int,
+    expense_account_id: int,
+    show_archived: str = Form(""),
+    conn: sqlite3.Connection = Depends(get_db),
 ) -> RedirectResponse:
     service.set_expense_account_archived(conn, client_id, expense_account_id, True)
-    return RedirectResponse(f"/clients/{client_id}/expense-accounts", status_code=303)
+    return RedirectResponse(_expense_url(client_id, show_archived), status_code=303)
 
 
 @router.post("/{client_id}/expense-accounts/{expense_account_id}/restore")
@@ -388,10 +421,18 @@ def restore_expense_account(
     request: Request,
     client_id: int,
     expense_account_id: int,
+    show_archived: str = Form(""),
     conn: sqlite3.Connection = Depends(get_db),
 ) -> Response:
     try:
         service.set_expense_account_archived(conn, client_id, expense_account_id, False)
     except ValidationError as exc:
-        return render_expense_accounts(request, conn, client_id, error=str(exc), status=400)
-    return RedirectResponse(f"/clients/{client_id}/expense-accounts", status_code=303)
+        return render_expense_accounts(
+            request,
+            conn,
+            client_id,
+            show_archived=show_archived == "1",
+            error=str(exc),
+            status=400,
+        )
+    return RedirectResponse(_expense_url(client_id, show_archived), status_code=303)

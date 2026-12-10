@@ -145,10 +145,11 @@ def test_archive_client_hides_it_until_requested(client):
 def test_archive_and_restore_expense_account(client):
     create_client(client)
 
-    client.post("/clients/1/expense-accounts/1/archive", follow_redirects=False)
-    assert "Archived" in client.get("/clients/1/expense-accounts").text
+    client.post("/clients/1/expense-accounts/1/archive", data={"show_archived": "1"}, follow_redirects=False)
+    assert "Archived" in client.get("/clients/1/expense-accounts?show_archived=1").text
+    assert "Advertising" not in client.get("/clients/1/expense-accounts").text
 
-    client.post("/clients/1/expense-accounts/1/restore", follow_redirects=False)
+    client.post("/clients/1/expense-accounts/1/restore", data={"show_archived": "1"}, follow_redirects=False)
     assert "Archived" not in client.get("/clients/1/expense-accounts").text
 
 
