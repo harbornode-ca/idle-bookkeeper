@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 import sqlite3
 
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
@@ -12,6 +14,8 @@ from ibk.services import clients as clients_service
 from ibk.services import statements as service
 from ibk.services.clients import ValidationError
 from ibk.templating import templates
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/clients/{client_id}/statements")
 
@@ -184,36 +188,62 @@ def review_page(
     return _render_review(request, conn, client_id, statement_id, view=view)
 
 
-@router.post("/{statement_id}/review/{transaction_id}")
-def assign_transaction(
+@router.post("/{statement_id}/review")
+async def save_review_batch(
     request: Request,
     client_id: int,
     statement_id: int,
-    transaction_id: int,
-    view: str = Form("all"),
-    vendor_id: str = Form(""),
-    expense_account_id: str = Form(""),
-    included: str | None = Form(None),
     conn: sqlite3.Connection = Depends(get_db),
 ) -> Response:
     from ibk.services import matching as matching_service
 
+    form = await request.form()
+    view = str(form.get("view") or "all")
     try:
-        matching_service.assign_transaction(
-            conn,
-            client_id,
-            statement_id,
-            transaction_id,
-            _parse_optional_id(vendor_id, "vendor"),
-            _parse_optional_id(expense_account_id, "expense account"),
-            included == "1",
-        )
+        for key in list(form.keys()):
+            if not (key.startswith("txn_") and key[4:].isdigit()):
+                continue
+            transaction_id = int(key[4:])
+            current = conn.execute(
+                "SELECT vendor_id, expense_account_id FROM transactions "
+                "WHERE id = ? AND statement_id = ?",
+                (transaction_id, statement_id),
+            ).fetchone()
+            if current is None:
+                continue
+            vendor_field = form.get(f"vendor_{transaction_id}")
+            expense_field = form.get(f"expense_{transaction_id}")
+            vendor_id = (
+                current["vendor_id"]
+                if vendor_field is None
+                else _parse_optional_id(str(vendor_field), "vendor")
+            )
+            expense_id = (
+                current["expense_account_id"]
+                if expense_field is None
+                else _parse_optional_id(str(expense_field), "expense account")
+            )
+            matching_service.assign_transaction(
+                conn,
+                client_id,
+                statement_id,
+                transaction_id,
+                vendor_id,
+                expense_id,
+                form.get(f"included_{transaction_id}") == "1",
+            )
     except ValidationError as exc:
         return _render_review(
             request, conn, client_id, statement_id, view=view, error=str(exc), status=400
         )
+
+    try:
+        request.app.state.matcher(conn, statement_id)
+    except Exception:
+        logger.exception("Auto-rematch failed for statement %s", statement_id)
+
     return RedirectResponse(
-        f"/clients/{client_id}/statements/{statement_id}/review?view={view}#txn-{transaction_id}",
+        f"/clients/{client_id}/statements/{statement_id}/review?view={view}#review-table",
         status_code=303,
     )
 

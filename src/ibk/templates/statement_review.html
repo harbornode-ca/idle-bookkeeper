@@ -24,12 +24,11 @@
     </ul>
 </nav>
 
-<form method="post" action="/clients/{{ client.id }}/statements/{{ statement.id }}/rematch">
-    <button type="submit" class="secondary outline">Rematch</button>
-</form>
-
 {% if transactions %}
-<table>
+<form id="review-form" method="post" action="/clients/{{ client.id }}/statements/{{ statement.id }}/review">
+    <input type="hidden" name="view" value="{{ view }}">
+</form>
+<table id="review-table">
     <thead>
         <tr>
             <th>Date</th>
@@ -39,7 +38,6 @@
             <th>Exp Acc</th>
             <th>Include</th>
             <th>Match</th>
-            <th></th>
         </tr>
     </thead>
     <tbody>
@@ -47,6 +45,7 @@
         <tr id="txn-{{ txn.id }}">
             <td>{{ txn.txn_date }}</td>
             <td>
+                <input type="hidden" form="review-form" name="txn_{{ txn.id }}" value="1">
                 {{ txn.description }}
                 {% if txn.payee and txn.payee != txn.description %}<br><small>Payee: {{ txn.payee }}</small>{% endif %}
                 {% if txn.memo %}<br><small>{{ txn.memo }}</small>{% endif %}
@@ -55,7 +54,7 @@
             </td>
             <td>{% if txn.direction == "credit" %}-{% endif %}{{ "%.2f"|format(txn.amount_cents / 100) }}</td>
             <td>
-                <select form="txn-{{ txn.id }}" name="vendor_id" class="txn-select" {% if txn.excluded %}disabled{% endif %}>
+                <select form="review-form" name="vendor_{{ txn.id }}" class="txn-select" {% if txn.excluded %}disabled{% endif %}>
                     <option value="">None</option>
                     {% for vendor in vendors %}
                     <option value="{{ vendor.id }}" {% if vendor.id == txn.vendor_id %}selected{% endif %}>{{ vendor.name }}</option>
@@ -63,7 +62,7 @@
                 </select>
             </td>
             <td>
-                <select form="txn-{{ txn.id }}" name="expense_account_id" class="txn-select" {% if txn.excluded %}disabled{% endif %}>
+                <select form="review-form" name="expense_{{ txn.id }}" class="txn-select" {% if txn.excluded %}disabled{% endif %}>
                     <option value="">None</option>
                     {% for expense in expense_accounts %}
                     <option value="{{ expense.id }}" {% if expense.id == txn.expense_account_id %}selected{% endif %}>{{ expense.name }}</option>
@@ -71,7 +70,7 @@
                 </select>
             </td>
             <td>
-                <input form="txn-{{ txn.id }}" type="checkbox" name="included" value="1" class="include-toggle" {% if not txn.excluded %}checked{% endif %}>
+                <input form="review-form" type="checkbox" name="included_{{ txn.id }}" value="1" class="include-toggle" {% if not txn.excluded %}checked{% endif %}>
             </td>
             <td>
                 {% if txn.excluded %}
@@ -84,18 +83,21 @@
                 {% endif %}
                 {% if txn.match_notes %}<br><small class="error">{{ txn.match_notes }}</small>{% endif %}
             </td>
-            <td class="actions">
-                <form id="txn-{{ txn.id }}" method="post" action="/clients/{{ client.id }}/statements/{{ statement.id }}/review/{{ txn.id }}">
-                    <input type="hidden" name="view" value="{{ view }}">
-                </form>
-                <button form="txn-{{ txn.id }}" type="submit">Save</button>
-            </td>
         </tr>
         {% endfor %}
     </tbody>
 </table>
 {% else %}
 <p>No transactions in this view.</p>
+{% endif %}
+
+{% if transactions %}
+<div class="sticky-actions">
+    <form method="post" action="/clients/{{ client.id }}/statements/{{ statement.id }}/rematch">
+        <button type="submit" class="secondary outline">Rematch</button>
+    </form>
+    <button type="submit" form="review-form">Save changes</button>
+</div>
 {% endif %}
 
 <article>

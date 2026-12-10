@@ -73,19 +73,63 @@ def test_rematch_excludes_deposit(http):
     assert "deposit" in text
 
 
-def test_manual_assignment_via_review(http):
+def test_batch_save_assigns_and_redirects_to_table(http):
     http.post("/clients/1/statements/1/rematch", follow_redirects=False)
 
     response = http.post(
-        "/clients/1/statements/1/review/1",
-        data={"view": "all", "vendor_id": "1", "expense_account_id": "", "included": "1"},
+        "/clients/1/statements/1/review",
+        data={
+            "view": "all",
+            "txn_1": "1",
+            "vendor_1": "1",
+            "expense_1": "",
+            "included_1": "1",
+            "txn_2": "1",
+        },
         follow_redirects=False,
     )
 
     assert response.status_code == 303
-    assert response.headers["location"] == "/clients/1/statements/1/review?view=all#txn-1"
+    assert response.headers["location"] == "/clients/1/statements/1/review?view=all#review-table"
     text = http.get("/clients/1/statements/1/review").text
     assert "manual" in text
+    excluded = http.get("/clients/1/statements/1/review?view=excluded").text
+    assert "PAYROLL" in excluded
+
+
+def test_review_page_has_sticky_action_bar_and_no_row_save_buttons(http):
+    text = http.get("/clients/1/statements/1/review").text
+
+    assert 'class="sticky-actions"' in text
+    assert ">Save changes</button>" in text
+    assert ">Rematch</button>" in text
+    assert 'form="review-form"' in text
+    assert 'form="txn-' not in text
+    assert ">Save</button>" not in text
+
+
+def test_batch_save_auto_rematches_current_statement(tmp_path):
+    calls = []
+
+    def spy_matcher(conn, statement_id):
+        calls.append(statement_id)
+
+    config = Config(database_dir=tmp_path / "db", upload_dir=tmp_path / "uploads")
+    with TestClient(create_app(config, start_worker=False, matcher=spy_matcher)) as client:
+        client.post("/clients", data={"name": "Acme Ltd"})
+        client.post(
+            "/clients/1/accounts",
+            data={"name": "Chequing", "account_type": "Bank", "currency": "CAD", "last4": "7888"},
+        )
+        _insert_statement(config.database_path)
+
+        client.post(
+            "/clients/1/statements/1/review",
+            data={"view": "all", "txn_1": "1", "vendor_1": "", "expense_1": "", "included_1": "1"},
+            follow_redirects=False,
+        )
+
+    assert calls == [1]
 
 
 def test_keyword_add_and_delete_via_review(http):
@@ -114,8 +158,8 @@ def test_excluded_rows_have_disabled_selections(http):
     text = http.get("/clients/1/statements/1/review?view=excluded").text
 
     # PAYROLL (txn 2) is excluded: its selects start disabled...
-    assert 'name="vendor_id" class="txn-select" disabled' in text
-    assert 'name="expense_account_id" class="txn-select" disabled' in text
+    assert 'name="vendor_2" class="txn-select" disabled' in text
+    assert 'name="expense_2" class="txn-select" disabled' in text
     # ...and the include toggle + JS hook are present to re-enable them.
     assert 'class="include-toggle"' in text
     assert "js/review.js" in text
@@ -124,5 +168,4 @@ def test_excluded_rows_have_disabled_selections(http):
 def test_included_rows_have_enabled_selections(http):
     text = http.get("/clients/1/statements/1/review").text
 
-    assert 'name="vendor_id" class="txn-select"  >' in text or 'name="vendor_id" class="txn-select" >' in text
-    assert 'name="vendor_id" class="txn-select" disabled' not in text
+    assert 'name="vendor_1" class="txn-select" disabled' not in text

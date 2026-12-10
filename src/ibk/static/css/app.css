@@ -176,3 +176,31 @@ td.actions form button {
 .inline-form {
     display: inline;
 }
+
+.sticky-actions {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    padding: 0.75rem 1rem;
+    background: var(--pico-background-color);
+    border-top: 1px solid var(--pico-muted-border-color);
+    box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.15);
+    z-index: 1000;
+}
+
+.sticky-actions form {
+    margin: 0;
+}
+
+.sticky-actions button {
+    width: auto;
+    margin: 0;
+}
+
+main:has(.sticky-actions) {
+    padding-bottom: 6rem;
+}
