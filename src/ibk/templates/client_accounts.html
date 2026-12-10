@@ -33,10 +33,7 @@
 {% block content %}
 <p><a href="/">&larr; Clients</a> / <a href="/clients/{{ client.id }}">{{ client.name }}</a></p>
 
-<div class="page-header">
-    <h1>Bank and credit accounts</h1>
-    <button type="button" data-open-dialog="add-account">Add account</button>
-</div>
+<h1>Bank and credit accounts</h1>
 
 <p>
     {% if show_archived %}
@@ -50,32 +47,33 @@
 <p role="alert" class="error">{{ error }}</p>
 {% endif %}
 
+<div class="add-account">
+    <button type="button" data-open-dialog="add-account">Add account</button>
+</div>
+
 {% if accounts %}
-<table class="account-table">
+<div class="account-list">
     {% for account in accounts %}
-    <tbody>
-        <tr>
-            <td><strong>{{ account.name }}</strong></td>
-            <td>{{ account.account_type }}</td>
-            <td>{{ account.currency }}</td>
-        </tr>
-        <tr class="account-details">
-            <td colspan="2">
-                Last 4: ****{{ account.last4 }}
-                &middot; Statement dates: {{ date_input_formats[account.date_input_format] }}
-                &middot; {% if account.archived %}Archived{% else %}Active{% endif %}
-            </td>
-            <td class="actions">
+    <div class="account-item">
+        <p class="account-line">
+            <strong>Name:</strong> {{ account.name }}
+            - <strong>Type:</strong> {{ account.account_type }}
+            - <strong>Currency:</strong> {{ account.currency }}
+        </p>
+        <p class="account-line">
+            <strong>Last Digits:</strong> ***{{ account.last4 }}
+            <strong>Status:</strong> {% if account.archived %}Archived{% else %}Active{% endif %}
+            <span class="account-buttons">
                 <form method="post" action="/clients/{{ client.id }}/accounts/{{ account.id }}/{{ 'restore' if account.archived else 'archive' }}">
                     <input type="hidden" name="show_archived" value="{{ '1' if show_archived else '' }}">
                     <button type="submit" class="secondary outline">{{ 'Activate' if account.archived else 'Archive' }}</button>
                 </form>
                 <button type="button" class="outline" data-open-dialog="edit-account-{{ account.id }}">Edit</button>
-            </td>
-        </tr>
-    </tbody>
+            </span>
+        </p>
+    </div>
     {% endfor %}
-</table>
+</div>
 {% else %}
 <p>No accounts yet. Use Add account to create one.</p>
 {% endif %}

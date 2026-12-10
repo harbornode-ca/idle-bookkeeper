@@ -24,23 +24,34 @@ td.actions form {
     margin: 0 0.25rem 0 0;
 }
 
-.account-table tbody {
-    border-bottom: 1px solid var(--pico-table-border-color);
+.add-account {
+    text-align: right;
+    margin-bottom: 0.5rem;
 }
 
-.account-table td {
-    vertical-align: middle;
-}
-
-.account-table .account-details td {
-    color: var(--pico-muted-color);
-    font-size: 0.9em;
-    padding-top: 0;
-}
-
-.account-table td.actions button {
-    margin-bottom: 0;
+.add-account button {
     width: auto;
+}
+
+.account-item {
+    border-top: 1px solid var(--pico-table-border-color);
+    border-bottom: 1px solid var(--pico-table-border-color);
+    padding: 0.5rem 0;
+}
+
+.account-item .account-line {
+    margin: 0.25rem 0;
+}
+
+.account-buttons {
+    float: right;
+}
+
+.account-buttons form,
+.account-buttons button {
+    display: inline-block;
+    width: auto;
+    margin: 0 0 0 0.5rem;
 }
 
 .title-actions {
