@@ -182,7 +182,7 @@ def archive_client(
     conn: sqlite3.Connection = Depends(get_db),
 ) -> RedirectResponse:
     service.set_client_archived(conn, client_id, True)
-    return RedirectResponse(_after_toggle(client_id, show_archived, origin), status_code=303)
+    return RedirectResponse(_list_url(show_archived), status_code=303)
 
 
 @router.post("/{client_id}/restore")
@@ -205,6 +205,10 @@ def restore_client(
 def _after_toggle(client_id: int, show_archived: str, origin: str) -> str:
     if origin == "client":
         return f"/clients/{client_id}"
+    return _list_url(show_archived)
+
+
+def _list_url(show_archived: str) -> str:
     return "/?show_archived=1" if show_archived == "1" else "/"
 
 

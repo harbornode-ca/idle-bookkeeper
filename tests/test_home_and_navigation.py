@@ -81,14 +81,14 @@ def test_activate_from_client_page_stays_on_client_page(http):
     assert 'name="origin" value="client"' in http.get("/clients/1").text
 
 
-def test_archive_from_client_page_stays_on_client_page(http):
+def test_archive_from_client_page_returns_to_main_screen(http):
     add_client(http)
 
     response = http.post(
         "/clients/1/archive", data={"origin": "client"}, follow_redirects=False
     )
 
-    assert response.headers["location"] == "/clients/1"
+    assert response.headers["location"] == "/"
 
 
 def test_archive_from_archived_view_returns_to_archived_view(http):
