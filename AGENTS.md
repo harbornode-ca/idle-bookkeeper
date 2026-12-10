@@ -50,7 +50,7 @@
 `MAJOR.MINOR.PATCH` (for example, 1.0.2). The version lives in `pyproject.toml` and `src/ibk/__init__.py`, and both must match.
 
 - Every completed milestone bumps the patch version by 1 (for example, 0.0.2 → 0.0.3), in the same commit as the milestone.
-- Exception: the core-app release (M9) is tagged `0.1.0`, not the next patch number.
+- Exception: the core-app release (M9) is version `0.1.0`, tagged `rc-0.1.0`, not the next patch number.
 - `version-history.md` gets a heading for each version, with the milestone's changes under it.
 
 ## Phases

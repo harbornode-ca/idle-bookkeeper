@@ -4,7 +4,7 @@ IBK takes client bank statements and cheque images, matches each transaction to 
 
 ## Status
 
-Version 0.0.12. Milestones M1 to M8 are complete: the foundation, clients with accounts and expense accounts, vendors with aliases, and statement uploads with a background job queue. The interface has been reworked: the main page lists clients with add, archive, and open actions, and each client has an overview with summary cards and the upload section. Accounts, expense accounts, and vendors each have a table with add, edit, and archive dialogs. Uploaded statements are read: digital PDFs from their text, scanned pages through the configured OCR model. Each statement is reconciled against its printed totals and balances; mismatches are marked Needs review. Cheques are read from scanned pages and standalone images (payee, date, amount in numerals and words, cheque number, memo); backs are ignored, duplicates of statement debits are removed, and uncertain readings are flagged. Extracted transactions are then matched: deposits and card payments are excluded by keyword rules, vendors by alias then embedding guesses, and expense accounts from vendor defaults then embeddings. Review each statement from its Review page to correct matches; corrections learn new vendor aliases. Export a statement to CSV from its review page: bank payments positive, credit purchases negative, excluded rows counted but left out, with dates in the configured format.
+Version 0.1.0 (release candidate `rc-0.1.0`). Milestones M1 to M9 are complete: the core app is finished. the foundation, clients with accounts and expense accounts, vendors with aliases, and statement uploads with a background job queue. The interface has been reworked: the main page lists clients with add, archive, and open actions, and each client has an overview with summary cards and the upload section. Accounts, expense accounts, and vendors each have a table with add, edit, and archive dialogs. Uploaded statements are read: digital PDFs from their text, scanned pages through the configured OCR model. Each statement is reconciled against its printed totals and balances; mismatches are marked Needs review. Cheques are read from scanned pages and standalone images (payee, date, amount in numerals and words, cheque number, memo); backs are ignored, duplicates of statement debits are removed, and uncertain readings are flagged. Extracted transactions are then matched: deposits and card payments are excluded by keyword rules, vendors by alias then embedding guesses, and expense accounts from vendor defaults then embeddings. Review each statement from its Review page to correct matches; corrections learn new vendor aliases. Export a statement to CSV from its review page: bank payments positive, credit purchases negative, excluded rows counted but left out, with dates in the configured format.
 
 To use the app:
 1. Open the main page and add a client.
@@ -78,4 +78,30 @@ uv run pytest
 
 ## Docker
 
-Docker image support is planned for 0.1.0 and will be published to GitHub Container Registry by GitHub Actions.
+Build locally:
+
+```bash
+docker build -t ibk:0.1.0 .
+```
+
+The image is also published to GitHub Container Registry by GitHub Actions when a `v*.*.*` or `rc-*` tag is pushed (`ghcr.io/<github-owner>/idle-bookkeeper`).
+
+Run it with a config file and a data volume. Inside Docker, set `host = "0.0.0.0"` so the published port can reach the app, and point the database and uploads at `/data`:
+
+```toml
+[general]
+database-dir = "/data/db"
+upload-dir = "/data/uploads"
+host = "0.0.0.0"
+port = 8888
+```
+
+```bash
+docker run -d --name ibk \
+  -p 8888:8888 \
+  -v ./config.toml:/config/config.toml:ro \
+  -v ibk-data:/data \
+  ibk:0.1.0
+```
+
+Then open `http://127.0.0.1:8888`. Without Docker, run `uv run ibk --config ./config.toml` and bind to `127.0.0.1` as in `config.example.toml`.

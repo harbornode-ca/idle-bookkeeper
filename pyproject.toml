@@ -1,11 +1,12 @@
 [project]
 name = "ibk"
-version = "0.0.12"
+version = "0.1.0"
 description = "IBK - Idle Bookkeeper: match bank statements and cheques to vendors and export to QuickBooks or CSV."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115",
+    "httpx>=0.27",
     "jinja2>=3.1",
     "pdfplumber>=0.11.11",
     "pillow>=13.0.0",
@@ -20,7 +21,6 @@ ibk = "ibk.cli:run"
 [dependency-groups]
 dev = [
     "pytest>=8.0",
-    "httpx>=0.27",
 ]
 
 [build-system]
