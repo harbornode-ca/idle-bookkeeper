@@ -329,3 +329,44 @@ def test_review_counts(conn, client_id):
     counts = matching.review_counts(conn, statement_id)
 
     assert counts == {"all": 2, "unmatched": 1, "review": 1, "excluded": 1}
+
+
+def test_manual_assignment_propagates_across_statements_by_base_description(conn, client_id):
+    vendor = vendors_service.create_vendor(conn, client_id, "Amazon")
+    account_id = add_account(conn, client_id)
+    first = add_statement(conn, client_id, account_id, [
+        {"description": "AMZN MKTP CA*5X25X7UI0 TORONTO ON"},
+    ])
+    second = add_statement(conn, client_id, account_id, [
+        {"description": "AMZN MKTP CA*9Z99Q111 TORONTO ON"},
+        {"description": "WALMART.CA MISSISSAUGA ON"},
+    ])
+    txn = get_txns(conn, first)[0]
+
+    matching.assign_transaction(conn, client_id, first, txn["id"], vendor, None, True)
+
+    propagated = get_txns(conn, second)
+    assert propagated[0]["vendor_id"] == vendor
+    assert propagated[0]["vendor_source"] == "alias"
+    assert propagated[1]["vendor_id"] is None
+
+
+def test_learned_alias_matches_new_reference_on_rematch(conn, client_id):
+    vendor = vendors_service.create_vendor(conn, client_id, "Amazon")
+    vendors_service.add_alias(conn, client_id, vendor, "AMZN MKTP CA*5X25X7UI0 TORONTO ON")
+    account_id = add_account(conn, client_id)
+    statement_id = add_statement(conn, client_id, account_id, [
+        {"description": "AMZN MKTP CA*ZZ123 TORONTO ON"},
+    ])
+
+    match_statement(conn, statement_id, None)
+
+    txn = get_txns(conn, statement_id)[0]
+    assert txn["vendor_id"] == vendor
+    assert txn["vendor_source"] == "alias"
+
+
+def test_base_signature_ignores_references_and_store_numbers():
+    assert matching.base_signature("AMZN MKTP CA*5X25X7UI0 TORONTO ON") == "AMZN MKTP TORONTO ON"
+    assert matching.base_signature("TIM HORTONS #3110 WASAGA BEACH ON") == "TIM HORTONS WASAGA BEACH ON"
+    assert matching.base_signature("SQ *JOES PIZZA 1234") == "SQ *JOES PIZZA"

@@ -44,7 +44,7 @@
     </thead>
     <tbody>
         {% for txn in transactions %}
-        <tr>
+        <tr id="txn-{{ txn.id }}">
             <td>{{ txn.txn_date }}</td>
             <td>
                 {{ txn.description }}

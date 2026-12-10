@@ -83,7 +83,7 @@ def test_manual_assignment_via_review(http):
     )
 
     assert response.status_code == 303
-    assert response.headers["location"] == "/clients/1/statements/1/review?view=all"
+    assert response.headers["location"] == "/clients/1/statements/1/review?view=all#txn-1"
     text = http.get("/clients/1/statements/1/review").text
     assert "manual" in text
 

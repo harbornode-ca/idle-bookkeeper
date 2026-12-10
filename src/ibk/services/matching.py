@@ -36,6 +36,15 @@ def normalize_text(value: str) -> str:
     return _WHITESPACE.sub(" ", (value or "")).strip().upper()
 
 
+def base_signature(description: str, payee: str = "") -> str:
+    """Recurring-transaction key: normalized text without digit-bearing tokens
+    (order references, store numbers), e.g. 'AMZN MKTP CA*5X25X7UI0 TORONTO ON'
+    and 'AMZN MKTP CA*9Z99Q TORONTO ON' share 'AMZN MKTP TORONTO ON'."""
+    text = normalize_text(description or payee)
+    kept = [token for token in text.split() if not any(ch.isdigit() for ch in token)]
+    return " ".join(kept)
+
+
 @dataclass(frozen=True)
 class Classification:
     excluded: bool
@@ -351,7 +360,7 @@ def assign_transaction(
 
     if vendor_id is not None and included:
         _learn_alias(conn, client_id, statement_id, vendor_id, row)
-        _apply_aliases(conn, client_id, statement_id, vendor_id)
+        _propagate_manual(conn, client_id, vendor_id, expense_account_id, row)
 
 
 def _learn_alias(conn, client_id, statement_id, vendor_id, row) -> None:
@@ -364,19 +373,30 @@ def _learn_alias(conn, client_id, statement_id, vendor_id, row) -> None:
         return  # already an alias, or owned by another vendor
 
 
-def _apply_aliases(conn, client_id, statement_id, vendor_id) -> None:
-    aliases = [a.alias for a in vendors_service.list_aliases(conn, client_id, vendor_id)]
-    if not aliases:
+def _propagate_manual(conn, client_id, vendor_id, expense_account_id, source_row) -> None:
+    """Apply a manual vendor (and expense, when chosen) to every other included
+    transaction for this client whose base description matches."""
+    target = base_signature(source_row["description"], source_row["payee"])
+    if len(target) < 6:
         return
     rows = conn.execute(
-        "SELECT id, description, payee FROM transactions WHERE statement_id = ? "
-        "AND excluded = 0 AND vendor_id IS NULL AND vendor_source != 'manual'",
-        (statement_id,),
+        "SELECT t.id, t.description, t.payee FROM transactions t "
+        "JOIN statements s ON s.id = t.statement_id "
+        "WHERE s.client_id = ? AND t.id != ? AND t.excluded = 0 "
+        "AND t.vendor_id IS NULL AND t.vendor_source != 'manual'",
+        (client_id, source_row["id"]),
     ).fetchall()
     with conn:
         for row in rows:
-            text = normalize_text(row["description"] or row["payee"])
-            if any(alias in text for alias in aliases):
+            if base_signature(row["description"], row["payee"]) != target:
+                continue
+            if expense_account_id is not None:
+                conn.execute(
+                    "UPDATE transactions SET vendor_id = ?, vendor_source = 'alias', "
+                    "expense_account_id = ?, expense_source = 'manual' WHERE id = ?",
+                    (vendor_id, expense_account_id, row["id"]),
+                )
+            else:
                 conn.execute(
                     "UPDATE transactions SET vendor_id = ?, vendor_source = 'alias' WHERE id = ?",
                     (vendor_id, row["id"]),
@@ -392,12 +412,17 @@ def _rule_vendor(text, payee, vendors, aliases_by_vendor):
             if payee_norm in {normalize_text(a) for a in aliases_by_vendor.get(vendor.id, [])}:
                 return vendor.id
     best: tuple[int, int] | None = None  # (vendor id, alias length)
+    text_signature = base_signature(text)
     for vendor in vendors:
         candidates = [normalize_text(vendor.name)] + [
             normalize_text(a) for a in aliases_by_vendor.get(vendor.id, [])
         ]
         for candidate in candidates:
-            if candidate and candidate in text:
+            if not candidate:
+                continue
+            if candidate in text or (
+                text_signature and base_signature(candidate) == text_signature
+            ):
                 if best is None or len(candidate) > best[1]:
                     best = (vendor.id, len(candidate))
     return best[0] if best else None

@@ -213,7 +213,8 @@ def assign_transaction(
             request, conn, client_id, statement_id, view=view, error=str(exc), status=400
         )
     return RedirectResponse(
-        f"/clients/{client_id}/statements/{statement_id}/review?view={view}", status_code=303
+        f"/clients/{client_id}/statements/{statement_id}/review?view={view}#txn-{transaction_id}",
+        status_code=303,
     )
 
 
