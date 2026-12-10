@@ -262,3 +262,76 @@ def test_clean_cheques_only_file_is_extracted(setup):
     status = service.store_extraction(conn, statement_id, ExtractionResult(statements=[cheques]))
 
     assert status == service.STATUS_EXTRACTED
+
+
+def test_refresh_stored_errors_formats_existing_messages(setup):
+    from ibk.services.extraction.models import ParsedStatement, ParsedTransaction
+    from datetime import date
+
+    conn, database, upload_dir, client_id = setup
+    account_id = add_account(conn, client_id, "Bank")
+    statement_id = service.save_upload(
+        conn, upload_dir, 50, client_id, account_id, "x.pdf", io.BytesIO(b"%PDF-1.4 x")
+    )
+    conn.execute(
+        "UPDATE statements SET status = 'needs_review', "
+        "error = 'balance: found 116292, statement shows 127400' WHERE id = ?",
+        (statement_id,),
+    )
+    cursor = conn.execute(
+        "INSERT INTO statement_periods (statement_id, position, period_start, period_end, "
+        "opening_cents, closing_cents, debit_count, debit_total_cents, credit_count, "
+        "credit_total_cents, source, reconciled, reconcile_message) VALUES "
+        "(?, 1, '2025-08-29', '2025-09-29', 380915, 127400, 1, 264623, 0, 0, 'vision', 0, "
+        "'balance: found 116292, statement shows 127400')",
+        (statement_id,),
+    )
+    period_id = cursor.lastrowid
+    conn.execute(
+        "INSERT INTO transactions (period_id, statement_id, txn_date, description, direction, "
+        "amount_cents) VALUES (?, ?, '2025-09-05', 'SHOP', 'debit', 264623)",
+        (period_id, statement_id),
+    )
+    conn.commit()
+
+    updated = service.refresh_stored_errors(conn)
+
+    error = service.get_statement(conn, client_id, statement_id).error
+    assert updated == 1
+    assert "found $1,162.92" in error
+    assert "shows $1,274.00" in error
+    assert "116292" not in error
+    message = conn.execute(
+        "SELECT reconcile_message FROM statement_periods WHERE id = ?", (period_id,)
+    ).fetchone()[0]
+    assert "$1,162.92" in message
+
+
+def test_refresh_stored_errors_preserves_cheque_segments(setup):
+    from ibk.services.extraction.models import ParsedStatement, ParsedTransaction
+    from datetime import date
+
+    conn, database, upload_dir, client_id = setup
+    account_id = add_account(conn, client_id, "Bank")
+    statement_id = service.save_upload(
+        conn, upload_dir, 50, client_id, account_id, "x.pdf", io.BytesIO(b"%PDF-1.4 x")
+    )
+    conn.execute(
+        "UPDATE statements SET status = 'needs_review', error = "
+        "'balance: found 100, statement shows 200; Cheque 0020: payee unreadable' WHERE id = ?",
+        (statement_id,),
+    )
+    cursor = conn.execute(
+        "INSERT INTO statement_periods (statement_id, position, period_start, period_end, "
+        "opening_cents, closing_cents, debit_count, debit_total_cents, credit_count, "
+        "credit_total_cents, source, reconciled, reconcile_message, discarded) VALUES "
+        "(?, 1, '2025-08-29', '2025-09-29', 10000, 20000, 0, 0, 0, 0, 'vision', 0, 'stale', 0)",
+        (statement_id,),
+    )
+    conn.commit()
+
+    service.refresh_stored_errors(conn)
+
+    error = service.get_statement(conn, client_id, statement_id).error
+    assert "Cheque 0020: payee unreadable" in error
+    assert "$100.00" in error and "$200.00" in error

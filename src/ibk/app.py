@@ -19,6 +19,7 @@ from ibk.routers.clients import render_clients_page
 from ibk.services.clients import NotFoundError
 from ibk.services.extraction.pipeline import Extractor, make_extractor
 from ibk.services.matching import Matcher, make_matcher
+from ibk.services.statements import refresh_stored_errors
 from ibk.templating import PACKAGE_DIR, templates
 from ibk.worker import JobWorker, recover_jobs
 
@@ -40,6 +41,7 @@ def create_app(
         try:
             migrate(connection)
             recover_jobs(connection)
+            refresh_stored_errors(connection)
         finally:
             connection.close()
 

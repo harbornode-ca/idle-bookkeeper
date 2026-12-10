@@ -7,11 +7,12 @@ import sqlite3
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import BinaryIO
 
 from ibk.services.clients import NotFoundError, ValidationError, get_client
-from ibk.services.extraction.models import ExtractionResult, ParsedStatement
+from ibk.services.extraction.models import ExtractionResult, ParsedStatement, ParsedTransaction
 from ibk.services.extraction.reconcile import Check, describe, is_reconciled, reconcile
 
 Extractor = Callable[[Path, str, str], ExtractionResult]
@@ -368,6 +369,94 @@ def list_transactions(conn: sqlite3.Connection, client_id: int, statement_id: in
         "FROM transactions WHERE statement_id = ? ORDER BY txn_date, id",
         (statement_id,),
     ).fetchall()
+
+
+def refresh_stored_errors(conn: sqlite3.Connection) -> int:
+    """Recompute stored reconciliation messages with current formatting.
+
+    Messages written before money formatting existed show raw cents
+    (e.g. "found 116292"). Rebuilding them from the stored period totals
+    and transactions keeps every page consistent. Cheque-review segments
+    already in the stored error are preserved.
+    """
+    updated = 0
+    rows = conn.execute(
+        "SELECT id, error FROM statements WHERE error IS NOT NULL"
+    ).fetchall()
+    for row in rows:
+        new_error = _recomputed_error(conn, row["id"], row["error"])
+        if new_error != row["error"]:
+            with conn:
+                conn.execute(
+                    "UPDATE statements SET error = ? WHERE id = ?", (new_error, row["id"])
+                )
+            updated += 1
+    return updated
+
+
+def _recomputed_error(conn: sqlite3.Connection, statement_id: int, stored: str) -> str | None:
+    periods = conn.execute(
+        "SELECT * FROM statement_periods WHERE statement_id = ? AND discarded = 0 "
+        "AND source IN ('text', 'vision') ORDER BY position",
+        (statement_id,),
+    ).fetchall()
+    if not periods:
+        return stored
+
+    account_type = _account_type(conn, statement_id)
+    messages: list[str] = []
+    for period in periods:
+        parsed = _parsed_from_row(conn, period)
+        checks = reconcile(parsed, account_type)
+        message = describe(checks)
+        if period["reconcile_message"] != message:
+            with conn:
+                conn.execute(
+                    "UPDATE statement_periods SET reconcile_message = ?, reconciled = ? "
+                    "WHERE id = ?",
+                    (message, int(is_reconciled(checks)), period["id"]),
+                )
+        if not is_reconciled(checks):
+            messages.append(message)
+
+    preserved = [
+        segment
+        for segment in stored.split("; ")
+        if segment.startswith("Cheque ") or "cheque(s) could not be read" in segment
+    ]
+    combined = messages + preserved
+    return "; ".join(combined) if combined else None
+
+
+def _parsed_from_row(conn: sqlite3.Connection, period: sqlite3.Row) -> ParsedStatement:
+    def _to_date(value):
+        return date.fromisoformat(value) if value else None
+
+    txns = conn.execute(
+        "SELECT txn_date, direction, amount_cents FROM transactions WHERE period_id = ? ORDER BY id",
+        (period["id"],),
+    ).fetchall()
+    return ParsedStatement(
+        source=period["source"],
+        period_start=_to_date(period["period_start"]),
+        period_end=_to_date(period["period_end"]),
+        opening_cents=period["opening_cents"],
+        closing_cents=period["closing_cents"],
+        debit_count=period["debit_count"],
+        debit_total_cents=period["debit_total_cents"],
+        credit_count=period["credit_count"],
+        credit_total_cents=period["credit_total_cents"],
+        transactions=[
+            ParsedTransaction(
+                printed_date=t["txn_date"],
+                description="",
+                direction=t["direction"],
+                amount_cents=t["amount_cents"],
+                txn_date=_to_date(t["txn_date"]),
+            )
+            for t in txns
+        ],
+    )
 
 
 def _account_type(conn: sqlite3.Connection, statement_id: int) -> str:
