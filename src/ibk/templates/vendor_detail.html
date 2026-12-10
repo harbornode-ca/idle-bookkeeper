@@ -14,28 +14,12 @@
 <p role="alert" class="error">{{ error }}</p>
 {% endif %}
 
-<section>
-    <h2>Details</h2>
-    <form method="post" action="/clients/{{ client.id }}/vendors/{{ vendor.id }}">
-        <div class="grid">
-            <label>Name
-                <input name="name" value="{{ vendor.name }}" required maxlength="120">
-            </label>
-            <label>Default expense account
-                <select name="default_expense_account_id">
-                    <option value="">None</option>
-                    {% for expense in expense_accounts %}
-                    <option value="{{ expense.id }}" {% if expense.id == vendor.default_expense_account_id %}selected{% endif %}>{{ expense.name }}{% if expense.archived %} (archived){% endif %}</option>
-                    {% endfor %}
-                </select>
-            </label>
-        </div>
-        <button type="submit">Save vendor</button>
-    </form>
-    <form method="post" action="/clients/{{ client.id }}/vendors/{{ vendor.id }}/{{ 'restore' if vendor.archived else 'archive' }}">
-        <button type="submit" class="secondary outline">{{ 'Restore vendor' if vendor.archived else 'Archive vendor' }}</button>
-    </form>
-</section>
+<p>
+    Default expense account:
+    {{ vendor.default_expense_account_name or "None" }}
+    &middot; Status: {% if vendor.archived %}Archived{% else %}Active{% endif %}
+    &middot; <a href="/clients/{{ client.id }}/vendors">Edit on the vendors list</a>
+</p>
 
 <section>
     <h2>Aliases</h2>

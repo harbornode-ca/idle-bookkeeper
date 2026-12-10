@@ -44,10 +44,10 @@ def test_create_vendor_redirects_to_detail(client):
     )
 
     assert response.status_code == 303
-    assert response.headers["location"] == "/clients/1/vendors/1"
-    detail = client.get("/clients/1/vendors/1").text
-    assert "Landlord Co" in detail
-    assert "selected" in detail
+    assert response.headers["location"] == "/clients/1/vendors"
+    listing = client.get("/clients/1/vendors").text
+    assert "Landlord Co" in listing
+    assert "Rent" in listing
 
 
 def test_create_vendor_with_blank_name_shows_error(client):
@@ -70,6 +70,65 @@ def test_create_vendor_with_non_numeric_expense_is_rejected(client):
 
     assert response.status_code == 400
     assert "Choose a valid expense account." in response.text
+
+
+def test_vendor_list_has_add_show_archived_and_dialogs(client):
+    client.post(
+        "/clients/1/vendors",
+        data={"name": "Landlord Co", "default_expense_account_id": ""},
+        follow_redirects=False,
+    )
+
+    text = client.get("/clients/1/vendors").text
+
+    assert 'data-open-dialog="add-vendor"' in text
+    assert '<dialog id="add-vendor"' in text
+    assert 'data-open-dialog="edit-vendor-1"' in text
+    assert '<dialog id="edit-vendor-1"' in text
+    assert 'href="/clients/1/vendors?show_archived=1"' in text
+    assert "<th>Default expense account</th>" in text
+    assert text.index(">Archive</button>") < text.index('data-open-dialog="edit-vendor-1">Edit')
+    assert 'href="/clients/1/vendors/1">Landlord Co</a>' in text
+
+
+def test_failed_vendor_edit_reopens_its_dialog(client):
+    client.post(
+        "/clients/1/vendors",
+        data={"name": "Landlord", "default_expense_account_id": ""},
+        follow_redirects=False,
+    )
+    client.post(
+        "/clients/1/vendors",
+        data={"name": "Hydro", "default_expense_account_id": ""},
+        follow_redirects=False,
+    )
+
+    response = client.post(
+        "/clients/1/vendors/1",
+        data={"name": "hydro", "default_expense_account_id": ""},
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 400
+    assert '<dialog id="edit-vendor-1" open>' in response.text
+    assert "already exists" in response.text
+
+
+def test_archive_toggle_keeps_show_archived_view(client):
+    client.post(
+        "/clients/1/vendors",
+        data={"name": "Landlord", "default_expense_account_id": ""},
+        follow_redirects=False,
+    )
+
+    response = client.post(
+        "/clients/1/vendors/1/archive",
+        data={"show_archived": "1"},
+        follow_redirects=False,
+    )
+
+    assert response.headers["location"] == "/clients/1/vendors?show_archived=1"
+    assert ">Activate</button>" in client.get("/clients/1/vendors?show_archived=1").text
 
 
 def test_add_and_remove_alias(client):

@@ -2,14 +2,24 @@
 
 {% block title %}Vendors - {{ client.name }}{% endblock %}
 
+{% macro vendor_fields(vendor, expense_accounts) %}
+<label>Name
+    <input name="name" value="{{ vendor.name }}" required maxlength="120" autofocus>
+</label>
+<label>Default expense account
+    <select name="default_expense_account_id">
+        <option value="">None</option>
+        {% for expense in expense_accounts %}
+        <option value="{{ expense.id }}" {% if expense.id|string == vendor.default_expense_account_id|string %}selected{% endif %}>{{ expense.name }}{% if expense.archived %} (archived){% endif %}</option>
+        {% endfor %}
+    </select>
+</label>
+{% endmacro %}
+
 {% block content %}
 <p><a href="/">&larr; Clients</a> / <a href="/clients/{{ client.id }}">{{ client.name }}</a></p>
 
 <h1>Vendors</h1>
-
-{% if error %}
-<p role="alert" class="error">{{ error }}</p>
-{% endif %}
 
 <p>
     {% if show_archived %}
@@ -19,49 +29,82 @@
     {% endif %}
 </p>
 
+{% if error and not error_dialog %}
+<p role="alert" class="error">{{ error }}</p>
+{% endif %}
+
+<div class="add-account">
+    <button type="button" data-open-dialog="add-vendor">Add vendor</button>
+</div>
+
 {% if vendors %}
-<table>
+<table class="expense-table">
     <thead>
         <tr>
             <th>Name</th>
             <th>Default expense account</th>
             <th>Status</th>
-            <th></th>
+            <th class="actions"></th>
         </tr>
     </thead>
     <tbody>
         {% for vendor in vendors %}
         <tr>
-            <td>{{ vendor.name }}</td>
+            <td><a href="/clients/{{ client.id }}/vendors/{{ vendor.id }}">{{ vendor.name }}</a></td>
             <td>{{ vendor.default_expense_account_name or "None" }}</td>
             <td>{% if vendor.archived %}Archived{% else %}Active{% endif %}</td>
-            <td><a href="/clients/{{ client.id }}/vendors/{{ vendor.id }}">Open</a></td>
+            <td class="actions">
+                <form method="post" action="/clients/{{ client.id }}/vendors/{{ vendor.id }}/{{ 'restore' if vendor.archived else 'archive' }}">
+                    <input type="hidden" name="show_archived" value="{{ '1' if show_archived else '' }}">
+                    <button type="submit" class="secondary outline">{{ 'Activate' if vendor.archived else 'Archive' }}</button>
+                </form>
+                <button type="button" class="outline" data-open-dialog="edit-vendor-{{ vendor.id }}">Edit</button>
+            </td>
         </tr>
         {% endfor %}
     </tbody>
 </table>
 {% else %}
-<p>No vendors yet. Add one below.</p>
+<p>No vendors yet. Use Add vendor to create one.</p>
 {% endif %}
 
-<article>
-    <h2>Add vendor</h2>
-    <form method="post" action="/clients/{{ client.id }}/vendors">
-        <div class="grid">
-            <label>Name
-                <input name="name" value="{{ form.name }}" required maxlength="120">
-            </label>
-            <label>Default expense account
-                <select name="default_expense_account_id">
-                    <option value="">None</option>
-                    {% for expense in expense_accounts %}
-                    <option value="{{ expense.id }}" {% if form.default_expense_account_id == expense.id|string %}selected{% endif %}>{{ expense.name }}</option>
-                    {% endfor %}
-                </select>
-            </label>
-        </div>
-        <button type="submit">Add vendor</button>
-    </form>
-    <p><small>Aliases (the text that appears on statements) are added on the vendor's page.</small></p>
-</article>
+<dialog id="add-vendor" {% if error_dialog == "add-vendor" %}open{% endif %}>
+    <article>
+        <header><strong>Add vendor</strong></header>
+        {% if error_dialog == "add-vendor" and error %}
+        <p role="alert" class="error">{{ error }}</p>
+        {% endif %}
+        <form method="post" action="/clients/{{ client.id }}/vendors">
+            <input type="hidden" name="show_archived" value="{{ '1' if show_archived else '' }}">
+            {{ vendor_fields(add_form, expense_accounts) }}
+            <footer class="dialog-actions">
+                <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
+                <button type="submit">Add vendor</button>
+            </footer>
+        </form>
+    </article>
+</dialog>
+
+{% for vendor in vendors %}
+<dialog id="edit-vendor-{{ vendor.id }}" {% if error_dialog == "edit-vendor-" ~ vendor.id %}open{% endif %}>
+    <article>
+        <header><strong>Edit vendor</strong></header>
+        {% if error_dialog == "edit-vendor-" ~ vendor.id and error %}
+        <p role="alert" class="error">{{ error }}</p>
+        {% endif %}
+        <form method="post" action="/clients/{{ client.id }}/vendors/{{ vendor.id }}">
+            <input type="hidden" name="show_archived" value="{{ '1' if show_archived else '' }}">
+            {{ vendor_fields(vendor, expense_accounts) }}
+            <footer class="dialog-actions">
+                <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
+                <button type="submit">Save vendor</button>
+            </footer>
+        </form>
+    </article>
+</dialog>
+{% endfor %}
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', path='js/dialogs.js') }}" defer></script>
 {% endblock %}

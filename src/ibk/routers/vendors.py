@@ -31,6 +31,7 @@ def _render_list(
     *,
     show_archived: bool = False,
     error: str | None = None,
+    error_dialog: str | None = None,
     form: dict[str, str] | None = None,
     status: int = 200,
 ) -> Response:
@@ -41,13 +42,21 @@ def _render_list(
         {
             "client": client,
             "vendors": service.list_vendors(conn, client_id, include_archived=show_archived),
-            "expense_accounts": clients_service.list_expense_accounts(conn, client_id),
+            "expense_accounts": clients_service.list_expense_accounts(
+                conn, client_id, include_archived=True
+            ),
             "show_archived": show_archived,
-            "form": form or {"name": "", "default_expense_account_id": ""},
+            "add_form": form or {"name": "", "default_expense_account_id": ""},
             "error": error,
+            "error_dialog": error_dialog,
         },
         status_code=status,
     )
+
+
+def _vendors_url(client_id: int, show_archived: str) -> str:
+    base = f"/clients/{client_id}/vendors"
+    return f"{base}?show_archived=1" if show_archived == "1" else base
 
 
 def _render_detail(
@@ -93,6 +102,7 @@ def create_vendor(
     client_id: int,
     name: str = Form(""),
     default_expense_account_id: str = Form(""),
+    show_archived: str = Form(""),
     conn: sqlite3.Connection = Depends(get_db),
 ) -> Response:
     try:
@@ -104,11 +114,13 @@ def create_vendor(
             request,
             conn,
             client_id,
+            show_archived=show_archived == "1",
             error=str(exc),
+            error_dialog="add-vendor",
             form={"name": name, "default_expense_account_id": default_expense_account_id},
             status=400,
         )
-    return RedirectResponse(f"/clients/{client_id}/vendors/{vendor_id}", status_code=303)
+    return RedirectResponse(_vendors_url(client_id, show_archived), status_code=303)
 
 
 @router.get("/{vendor_id}", response_class=HTMLResponse)
@@ -128,6 +140,7 @@ def update_vendor(
     vendor_id: int,
     name: str = Form(""),
     default_expense_account_id: str = Form(""),
+    show_archived: str = Form(""),
     conn: sqlite3.Connection = Depends(get_db),
 ) -> Response:
     try:
@@ -139,16 +152,27 @@ def update_vendor(
             _parse_expense_id(default_expense_account_id),
         )
     except ValidationError as exc:
-        return _render_detail(request, conn, client_id, vendor_id, error=str(exc), status=400)
-    return RedirectResponse(f"/clients/{client_id}/vendors/{vendor_id}", status_code=303)
+        return _render_list(
+            request,
+            conn,
+            client_id,
+            show_archived=show_archived == "1",
+            error=str(exc),
+            error_dialog=f"edit-vendor-{vendor_id}",
+            status=400,
+        )
+    return RedirectResponse(_vendors_url(client_id, show_archived), status_code=303)
 
 
 @router.post("/{vendor_id}/archive")
 def archive_vendor(
-    client_id: int, vendor_id: int, conn: sqlite3.Connection = Depends(get_db)
+    client_id: int,
+    vendor_id: int,
+    show_archived: str = Form(""),
+    conn: sqlite3.Connection = Depends(get_db),
 ) -> RedirectResponse:
     service.set_vendor_archived(conn, client_id, vendor_id, True)
-    return RedirectResponse(f"/clients/{client_id}/vendors", status_code=303)
+    return RedirectResponse(_vendors_url(client_id, show_archived), status_code=303)
 
 
 @router.post("/{vendor_id}/restore")
@@ -156,13 +180,21 @@ def restore_vendor(
     request: Request,
     client_id: int,
     vendor_id: int,
+    show_archived: str = Form(""),
     conn: sqlite3.Connection = Depends(get_db),
 ) -> Response:
     try:
         service.set_vendor_archived(conn, client_id, vendor_id, False)
     except ValidationError as exc:
-        return _render_detail(request, conn, client_id, vendor_id, error=str(exc), status=400)
-    return RedirectResponse(f"/clients/{client_id}/vendors/{vendor_id}", status_code=303)
+        return _render_list(
+            request,
+            conn,
+            client_id,
+            show_archived=show_archived == "1",
+            error=str(exc),
+            status=400,
+        )
+    return RedirectResponse(_vendors_url(client_id, show_archived), status_code=303)
 
 
 @router.post("/{vendor_id}/aliases")
