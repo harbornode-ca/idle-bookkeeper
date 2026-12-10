@@ -195,7 +195,7 @@ def test_overview_statements_box_has_four_counts(http):
     text = http.get("/clients/1").text
 
     assert '<article class="statements-box">' in text
-    for label in ("Ready", "Processing", "Failed", "Complete"):
+    for label in ("Ready", "Processing", "Pending", "Complete"):
         assert f"<small>{label}</small>" in text
 
 

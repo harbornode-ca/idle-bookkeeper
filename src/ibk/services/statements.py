@@ -33,7 +33,7 @@ STATUS_LABELS: dict[str, str] = {
     STATUS_PROCESSING: "Processing",
     STATUS_EXTRACTED: "Extracted",
     STATUS_NEEDS_REVIEW: "Needs review",
-    STATUS_FAILED: "Failed",
+    STATUS_FAILED: "Pending",
     STATUS_EXPORTED: "Exported",
 }
 ACTIVE_STATUSES = (STATUS_UPLOADED, STATUS_PROCESSING)
