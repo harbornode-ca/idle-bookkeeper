@@ -179,3 +179,12 @@ def test_review_amounts_are_formatted_as_money(http):
     assert "Date:</strong> 2025-09-05" in text
     assert "Vendor:</strong>" in text
     assert "Expense Account:</strong>" in text
+
+
+def test_include_checkbox_is_on_the_match_line(http):
+    text = http.get("/clients/1/statements/1/review").text
+
+    assert 'class="txn-line txn-match-line"' in text
+    match_at = text.index("Match:</strong>")
+    include_at = text.index('class="include-toggle"')
+    assert match_at < include_at < text.index("</p>", include_at)

@@ -39,7 +39,6 @@
             {% if txn.memo %}<small>{{ txn.memo }}</small>{% endif %}
             {% if txn.cheque_no %}<small>Cheque {{ txn.cheque_no }}</small>{% endif %}
             <strong>Amount:</strong> {{ (txn.amount_cents if txn.direction == "debit" else -txn.amount_cents)|money }}
-            <label>Include <input form="review-form" type="checkbox" name="included_{{ txn.id }}" value="1" class="include-toggle" {% if not txn.excluded %}checked{% endif %}></label>
         </p>
         <p class="txn-line">
             <strong>Vendor:</strong>
@@ -56,16 +55,21 @@
                 <option value="{{ expense.id }}" {% if expense.id == txn.expense_account_id %}selected{% endif %}>{{ expense.name }}</option>
                 {% endfor %}
             </select>
-            <strong>Match:</strong>
-            {% if txn.excluded %}
-            Excluded ({{ txn.exclude_reason }})
-            {% elif txn.vendor_source %}
-            {{ txn.vendor_source|capitalize }}{% if txn.match_score is not none %} {{ "%.2f"|format(txn.match_score) }}{% endif %}{% if txn.expense_source and txn.expense_source != txn.vendor_source %} (expense: {{ txn.expense_source }}){% endif %}
-            {% elif txn.expense_source %}
-            {{ txn.expense_source|capitalize }}
-            {% else %}
-            None
-            {% endif %}
+        </p>
+        <p class="txn-line txn-match-line">
+            <span>
+                <strong>Match:</strong>
+                {% if txn.excluded %}
+                Excluded ({{ txn.exclude_reason }})
+                {% elif txn.vendor_source %}
+                {{ txn.vendor_source|capitalize }}{% if txn.match_score is not none %} {{ "%.2f"|format(txn.match_score) }}{% endif %}{% if txn.expense_source and txn.expense_source != txn.vendor_source %} (expense: {{ txn.expense_source }}){% endif %}
+                {% elif txn.expense_source %}
+                {{ txn.expense_source|capitalize }}
+                {% else %}
+                None
+                {% endif %}
+            </span>
+            <label>Include <input form="review-form" type="checkbox" name="included_{{ txn.id }}" value="1" class="include-toggle" {% if not txn.excluded %}checked{% endif %}></label>
         </p>
         {% if txn.low_confidence or txn.match_notes %}
         <p class="txn-line">
