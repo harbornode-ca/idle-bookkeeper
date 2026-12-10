@@ -19,12 +19,14 @@ STATUS_UPLOADED = "uploaded"
 STATUS_PROCESSING = "processing"
 STATUS_READY = "ready_for_extraction"
 STATUS_FAILED = "failed"
+STATUS_EXPORTED = "exported"
 
 STATUS_LABELS: dict[str, str] = {
     STATUS_UPLOADED: "Uploaded, queued",
     STATUS_PROCESSING: "Processing",
     STATUS_READY: "Ready for extraction",
     STATUS_FAILED: "Failed",
+    STATUS_EXPORTED: "Exported",
 }
 ACTIVE_STATUSES = (STATUS_UPLOADED, STATUS_PROCESSING)
 

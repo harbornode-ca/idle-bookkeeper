@@ -14,37 +14,44 @@
     <article class="card">
         <header>Bank / Credit accounts</header>
         <p class="card-count">{{ accounts|length }}</p>
-        {% if accounts %}
-        <ul>
-            {% for account in accounts %}
-            <li>{{ account.name }} <small>{{ account.account_type }}, {{ account.currency }}, ****{{ account.last4 }}</small></li>
-            {% endfor %}
-        </ul>
-        {% else %}
-        <p><small>No accounts yet.</small></p>
-        {% endif %}
-        <footer><a href="/clients/{{ client.id }}/accounts">Manage accounts &rarr;</a></footer>
+        <footer><a role="button" href="/clients/{{ client.id }}/accounts">Manage</a></footer>
     </article>
 
     <article class="card">
         <header>Expense accounts</header>
         <p class="card-count">{{ expense_count }}</p>
-        <footer><a href="/clients/{{ client.id }}/expense-accounts">Manage expense accounts &rarr;</a></footer>
+        <footer><a role="button" href="/clients/{{ client.id }}/expense-accounts">Manage</a></footer>
     </article>
 
     <article class="card">
         <header>Vendors</header>
         <p class="card-count">{{ vendor_count }}</p>
-        <footer><a href="/clients/{{ client.id }}/vendors">Manage vendors &rarr;</a></footer>
-    </article>
-
-    <article class="card">
-        <header>Statements</header>
-        <p class="card-count">{{ statement_counts.total }}</p>
-        <p><small>{{ statement_counts.ready }} ready, {{ statement_counts.pending }} queued or processing, {{ statement_counts.failed }} failed</small></p>
-        <footer><a href="/clients/{{ client.id }}/statements">View statements &rarr;</a></footer>
+        <footer><a role="button" href="/clients/{{ client.id }}/vendors">Manage</a></footer>
     </article>
 </div>
+
+<article class="statements-box">
+    <header>Statements</header>
+    <div class="grid stat-grid">
+        <div class="stat">
+            <small>Ready</small>
+            <p class="card-count">{{ statement_counts.ready }}</p>
+        </div>
+        <div class="stat">
+            <small>Processing</small>
+            <p class="card-count">{{ statement_counts.processing }}</p>
+        </div>
+        <div class="stat">
+            <small>Failed</small>
+            <p class="card-count">{{ statement_counts.failed }}</p>
+        </div>
+        <div class="stat">
+            <small>Complete</small>
+            <p class="card-count">{{ statement_counts.complete }}</p>
+        </div>
+    </div>
+    <footer><a role="button" href="/clients/{{ client.id }}/statements">View statements</a></footer>
+</article>
 
 {% include "_upload_section.html" %}
 

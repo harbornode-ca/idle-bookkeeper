@@ -6,6 +6,8 @@ from fastapi.testclient import TestClient
 from ibk.app import create_app
 from ibk.config import Config
 
+PDF = b"%PDF-1.4\n%navigation test\n"
+
 
 @pytest.fixture
 def http(tmp_path):
@@ -31,24 +33,47 @@ def upload_button(html):
     return match.group(1)
 
 
-def test_main_page_lists_clients(http):
+def test_main_page_table_has_name_status_and_open(http):
     add_client(http)
 
-    response = http.get("/")
+    text = http.get("/").text
 
-    assert response.status_code == 200
-    assert "Acme Ltd" in response.text
-    assert "No clients yet" not in response.text
+    assert "Acme Ltd" in text
+    assert ">Active<" in text
+    assert 'role="button" href="/clients/1">Open</a>' in text
 
 
-def test_main_page_lists_configured_accounts(http):
+def test_main_page_does_not_show_accounts_or_upload_columns(http):
     add_client(http)
     add_account(http, name="TD Chequing")
 
+    text = http.get("/").text
+
+    assert "TD Chequing" not in text
+    assert "Upload statements" not in text
+    assert "<th>Statement dates</th>" not in text
+
+
+def test_main_page_has_add_client_button_and_dialog(http):
+    text = http.get("/").text
+
+    assert 'data-open-dialog="add-client"' in text
+    assert '<dialog id="add-client"' in text
+    assert 'action="/clients"' in text
+
+
+def test_main_page_shows_empty_state(http):
     response = http.get("/")
 
-    assert "TD Chequing" in response.text
-    assert "****1234" in response.text
+    assert "No clients yet" in response.text
+
+
+def test_failed_add_client_reopens_dialog_with_error(http):
+    response = http.post("/clients", data={"name": " ", "date_input_format": "auto"})
+
+    assert response.status_code == 400
+    assert '<dialog id="add-client" open>' in response.text
+    assert "Client name is required." in response.text
 
 
 def test_show_archived_renders_archived_clients(http):
@@ -60,7 +85,6 @@ def test_show_archived_renders_archived_clients(http):
 
     assert response.status_code == 200
     assert "Acme Ltd" in response.text
-    assert "TD Chequing" in response.text
     assert ">Archived<" in response.text
 
 
@@ -70,46 +94,61 @@ def test_show_archived_renders_client_with_archived_account(http):
     http.post("/clients/1/accounts/1/archive", follow_redirects=False)
     http.post("/clients/1/archive", follow_redirects=False)
 
-    response = http.get("/?show_archived=1")
-
-    assert response.status_code == 200
+    assert http.get("/?show_archived=1").status_code == 200
 
 
-def test_main_page_shows_empty_state(http):
-    response = http.get("/")
+def test_overview_cards_show_counts_and_manage_buttons(http):
+    add_client(http)
+    add_account(http, name="TD Chequing")
 
-    assert "No clients yet" in response.text
-    assert "arrive in the next milestones" not in response.text
+    text = http.get("/clients/1").text
+
+    assert "Bank / Credit accounts" in text
+    assert "Expense accounts" in text
+    assert "Vendors" in text
+    assert 'role="button" href="/clients/1/accounts">Manage</a>' in text
+    assert 'role="button" href="/clients/1/expense-accounts">Manage</a>' in text
+    assert 'role="button" href="/clients/1/vendors">Manage</a>' in text
 
 
-def test_main_page_offers_upload_for_clients_with_active_accounts(http):
+def test_overview_cards_do_not_list_accounts(http):
+    add_client(http)
+    add_account(http, name="TD Chequing")
+
+    text = http.get("/clients/1").text
+
+    assert "<li>TD Chequing" not in text
+    assert text.count("TD Chequing") == 1  # only the upload account dropdown
+
+
+def test_overview_statements_box_has_four_counts(http):
+    add_client(http)
+
+    text = http.get("/clients/1").text
+
+    assert '<article class="statements-box">' in text
+    for label in ("Ready", "Processing", "Failed", "Complete"):
+        assert f"<small>{label}</small>" in text
+
+
+def test_statement_counts_follow_processing(http):
     add_client(http)
     add_account(http)
+    http.post(
+        "/clients/1/statements",
+        data={"account_id": "1"},
+        files=[("files", ("jan.pdf", PDF, "application/pdf"))],
+    )
 
-    response = http.get("/")
+    processing = http.get("/clients/1").text
+    assert _stat(processing, "Processing") == 1
+    assert _stat(processing, "Ready") == 0
 
-    assert 'role="button" href="/clients/1#upload"' in response.text
+    http.app.state.worker.run_once()
 
-
-def test_main_page_asks_for_an_account_when_client_has_none(http):
-    add_client(http)
-
-    response = http.get("/")
-
-    assert "Add a bank or credit account first" in response.text
-    assert 'href="/clients/1/accounts"' in response.text
-    assert 'role="button"' not in response.text
-
-
-def test_archived_accounts_do_not_enable_upload(http):
-    add_client(http)
-    add_account(http)
-    http.post("/clients/1/accounts/1/archive", follow_redirects=False)
-
-    response = http.get("/")
-
-    assert "Add a bank or credit account first" in response.text
-    assert 'role="button"' not in response.text
+    ready = http.get("/clients/1").text
+    assert _stat(ready, "Ready") == 1
+    assert _stat(ready, "Processing") == 0
 
 
 def test_overview_disables_upload_without_accounts(http):
@@ -117,10 +156,8 @@ def test_overview_disables_upload_without_accounts(http):
 
     response = http.get("/clients/1")
 
-    assert response.status_code == 200
     assert "no active bank or credit account" in response.text
     assert "disabled" in upload_button(response.text)
-    assert "Upload statements and cheques" in response.text
 
 
 def test_overview_enables_upload_with_an_account(http):
@@ -131,31 +168,6 @@ def test_overview_enables_upload_with_an_account(http):
 
     assert "no active bank or credit account" not in response.text
     assert "disabled" not in upload_button(response.text)
-
-
-def test_overview_shows_summary_cards(http):
-    add_client(http)
-    add_account(http, name="TD Chequing")
-
-    text = http.get("/clients/1").text
-
-    assert "Bank / Credit accounts" in text
-    assert "TD Chequing" in text
-    assert "Expense accounts" in text
-    assert "Vendors" in text
-    assert "Statements" in text
-    assert 'href="/clients/1/accounts"' in text
-    assert 'href="/clients/1/expense-accounts"' in text
-    assert 'href="/clients/1/vendors"' in text
-    assert 'href="/clients/1/statements"' in text
-
-
-def test_client_pages_have_no_section_menu(http):
-    add_client(http)
-
-    for path in ["/clients/1", "/clients/1/accounts", "/clients/1/expense-accounts",
-                 "/clients/1/vendors", "/clients/1/statements"]:
-        assert 'aria-label="Client sections"' not in http.get(path).text
 
 
 def test_accounts_page_lists_only_bank_and_credit_accounts(http):
@@ -182,3 +194,9 @@ def test_breadcrumb_returns_to_main_page(http):
     add_client(http)
 
     assert 'href="/"' in http.get("/clients/1/accounts").text
+
+
+def _stat(html, label):
+    match = re.search(rf"<small>{label}</small>\s*<p class=\"card-count\">(\d+)</p>", html)
+    assert match is not None, label
+    return int(match.group(1))

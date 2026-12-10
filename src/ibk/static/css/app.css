@@ -35,6 +35,39 @@ td.actions form button {
     margin-bottom: 1rem;
 }
 
+.page-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1rem;
+}
+
+.page-header h1 {
+    margin-bottom: 0;
+}
+
+.dialog-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.5rem;
+}
+
+.card-count {
+    font-size: 2rem;
+    font-weight: 700;
+    margin: 0.25rem 0 0.75rem;
+}
+
+.statements-box .stat {
+    border: 1px solid var(--pico-muted-border-color);
+    border-radius: var(--pico-border-radius);
+    padding: 0.75rem 1rem;
+}
+
+.statements-box .stat .card-count {
+    margin-bottom: 0;
+}
+
 .dropzone-disabled {
     opacity: 0.5;
     cursor: not-allowed;

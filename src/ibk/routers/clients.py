@@ -25,15 +25,11 @@ def render_clients_page(
     form: dict[str, str] | None = None,
     status: int = 200,
 ) -> Response:
-    rows = []
-    for client in service.list_clients(conn, include_archived=show_archived):
-        accounts = service.list_accounts(conn, client.id)
-        rows.append({"client": client, "accounts": accounts, "ready": bool(accounts)})
     return templates.TemplateResponse(
         request,
         "clients_list.html",
         {
-            "rows": rows,
+            "clients": service.list_clients(conn, include_archived=show_archived),
             "show_archived": show_archived,
             "date_input_formats": service.DATE_INPUT_FORMATS,
             "form": form or {"name": "", "date_input_format": "auto"},
@@ -56,10 +52,12 @@ def render_overview(
     client = service.get_client(conn, client_id)
     statements = statements_service.list_statements(conn, client_id)
     counts = {
-        "total": len(statements),
         "ready": sum(1 for s in statements if s.status == statements_service.STATUS_READY),
-        "pending": sum(1 for s in statements if s.status in statements_service.ACTIVE_STATUSES),
+        "processing": sum(
+            1 for s in statements if s.status in statements_service.ACTIVE_STATUSES
+        ),
         "failed": sum(1 for s in statements if s.status == statements_service.STATUS_FAILED),
+        "complete": sum(1 for s in statements if s.status == statements_service.STATUS_EXPORTED),
     }
     return templates.TemplateResponse(
         request,

@@ -3,11 +3,10 @@
 {% block title %}Clients{% endblock %}
 
 {% block content %}
-<h1>Clients</h1>
-
-{% if error %}
-<p role="alert" class="error">{{ error }}</p>
-{% endif %}
+<div class="page-header">
+    <h1>Clients</h1>
+    <button type="button" data-open-dialog="add-client">Add client</button>
+</div>
 
 <p>
     {% if show_archived %}
@@ -17,53 +16,38 @@
     {% endif %}
 </p>
 
-{% if rows %}
+{% if clients %}
 <table>
     <thead>
         <tr>
             <th>Name</th>
-            <th>Bank / Credit accounts</th>
-            <th>Statement dates</th>
-            <th>Upload</th>
             <th>Status</th>
             <th></th>
         </tr>
     </thead>
     <tbody>
-        {% for row in rows %}
+        {% for client in clients %}
         <tr>
-            <td><a href="/clients/{{ row.client.id }}">{{ row.client.name }}</a></td>
-            <td>
-                {% for account in row.accounts %}
-                {{ account.name }} <small>({{ account.account_type }}, ****{{ account.last4 }})</small><br>
-                {% else %}
-                <small>None</small>
-                {% endfor %}
-            </td>
-            <td>{{ date_input_formats[row.client.date_input_format] }}</td>
-            <td>
-                {% if row.ready %}
-                <a role="button" href="/clients/{{ row.client.id }}#upload">Upload statements</a>
-                {% else %}
-                <small>Add a bank or credit account first. <a href="/clients/{{ row.client.id }}/accounts">Go to accounts</a></small>
-                {% endif %}
-            </td>
-            <td>{% if row.client.archived %}Archived{% else %}Active{% endif %}</td>
-            <td><a href="/clients/{{ row.client.id }}">Open</a></td>
+            <td>{{ client.name }}</td>
+            <td>{% if client.archived %}Archived{% else %}Active{% endif %}</td>
+            <td class="actions"><a role="button" href="/clients/{{ client.id }}">Open</a></td>
         </tr>
         {% endfor %}
     </tbody>
 </table>
 {% else %}
-<p>No clients yet. Add one below.</p>
+<p>No clients yet. Use Add client to create one.</p>
 {% endif %}
 
-<article>
-    <h2>Add client</h2>
-    <form method="post" action="/clients">
-        <div class="grid">
+<dialog id="add-client" {% if error %}open{% endif %}>
+    <article>
+        <header><strong>Add client</strong></header>
+        {% if error %}
+        <p role="alert" class="error">{{ error }}</p>
+        {% endif %}
+        <form method="post" action="/clients">
             <label>Name
-                <input name="name" value="{{ form.name }}" required maxlength="120">
+                <input name="name" value="{{ form.name }}" required maxlength="120" autofocus>
             </label>
             <label>Statement dates
                 <select name="date_input_format">
@@ -72,9 +56,15 @@
                     {% endfor %}
                 </select>
             </label>
-        </div>
-        <button type="submit">Add client</button>
-    </form>
-    <p><small>New clients are seeded with the CRA T2125 expense accounts. You can edit them afterwards.</small></p>
-</article>
+            <footer class="dialog-actions">
+                <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
+                <button type="submit">Add client</button>
+            </footer>
+        </form>
+    </article>
+</dialog>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', path='js/dialogs.js') }}" defer></script>
 {% endblock %}
