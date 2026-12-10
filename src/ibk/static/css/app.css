@@ -24,6 +24,25 @@ td.actions form {
     margin: 0 0.25rem 0 0;
 }
 
+.account-table tbody {
+    border-bottom: 1px solid var(--pico-table-border-color);
+}
+
+.account-table td {
+    vertical-align: middle;
+}
+
+.account-table .account-details td {
+    color: var(--pico-muted-color);
+    font-size: 0.9em;
+    padding-top: 0;
+}
+
+.account-table td.actions button {
+    margin-bottom: 0;
+    width: auto;
+}
+
 .title-actions {
     font-size: 0.5em;
     font-weight: 400;

@@ -1,97 +1,122 @@
 {% extends "base.html" %}
 
+{% macro account_fields(acc, account_types, date_input_formats) %}
+<div class="grid">
+    <label>Name
+        <input name="name" value="{{ acc.name }}" required maxlength="120" placeholder="e.g. TD Business Chequing">
+    </label>
+    <label>Type
+        <select name="account_type">
+            {% for type in account_types %}
+            <option value="{{ type }}" {% if type == acc.account_type %}selected{% endif %}>{{ type }}</option>
+            {% endfor %}
+        </select>
+    </label>
+    <label>Currency
+        <input name="currency" value="{{ acc.currency }}" maxlength="3">
+    </label>
+    <label>Last 4 digits
+        <input name="last4" value="{{ acc.last4 }}" required maxlength="4" inputmode="numeric" pattern="[0-9]{4}">
+    </label>
+    <label>Statement dates
+        <select name="date_input_format">
+            {% for value, label in date_input_formats.items() %}
+            <option value="{{ value }}" {% if value == acc.date_input_format %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+        </select>
+    </label>
+</div>
+{% endmacro %}
+
 {% block title %}Bank and credit accounts - {{ client.name }}{% endblock %}
 
 {% block content %}
 <p><a href="/">&larr; Clients</a> / <a href="/clients/{{ client.id }}">{{ client.name }}</a></p>
 
-<h1>Bank and credit accounts</h1>
+<div class="page-header">
+    <h1>Bank and credit accounts</h1>
+    <button type="button" data-open-dialog="add-account">Add account</button>
+</div>
 
-{% if error %}
+<p>
+    {% if show_archived %}
+    <a href="/clients/{{ client.id }}/accounts">Hide archived</a>
+    {% else %}
+    <a href="/clients/{{ client.id }}/accounts?show_archived=1">Show archived</a>
+    {% endif %}
+</p>
+
+{% if error and not error_dialog %}
 <p role="alert" class="error">{{ error }}</p>
 {% endif %}
 
-<section>
-    <p><small>Bank accounts and credit cards or lines of credit. Each statement belongs to one account.</small></p>
-    {% if accounts %}
-    <table>
-        <thead>
-            <tr>
-                <th>Name</th>
-                <th>Type</th>
-                <th>Currency</th>
-                <th>Last 4</th>
-                <th>Statement dates</th>
-                <th>Status</th>
-                <th></th>
-            </tr>
-        </thead>
-        <tbody>
-            {% for account in accounts %}
-            <tr>
-                <td><input form="account-{{ account.id }}" name="name" value="{{ account.name }}" required maxlength="120"></td>
-                <td>
-                    <select form="account-{{ account.id }}" name="account_type">
-                        {% for type in account_types %}
-                        <option value="{{ type }}" {% if type == account.account_type %}selected{% endif %}>{{ type }}</option>
-                        {% endfor %}
-                    </select>
-                </td>
-                <td><input form="account-{{ account.id }}" name="currency" value="{{ account.currency }}" maxlength="3" size="5"></td>
-                <td><input form="account-{{ account.id }}" name="last4" value="{{ account.last4 }}" maxlength="4" size="5" inputmode="numeric"></td>
-                <td>
-                    <select form="account-{{ account.id }}" name="date_input_format">
-                        {% for value, label in date_input_formats.items() %}
-                        <option value="{{ value }}" {% if value == account.date_input_format %}selected{% endif %}>{{ label }}</option>
-                        {% endfor %}
-                    </select>
-                </td>
-                <td>{% if account.archived %}Archived{% else %}Active{% endif %}</td>
-                <td class="actions">
-                    <form id="account-{{ account.id }}" method="post" action="/clients/{{ client.id }}/accounts/{{ account.id }}"></form>
-                    <button form="account-{{ account.id }}" type="submit">Save</button>
-                    <form method="post" action="/clients/{{ client.id }}/accounts/{{ account.id }}/{{ 'restore' if account.archived else 'archive' }}">
-                        <button type="submit" class="secondary outline">{{ 'Restore' if account.archived else 'Archive' }}</button>
-                    </form>
-                </td>
-            </tr>
-            {% endfor %}
-        </tbody>
-    </table>
-    {% else %}
-    <p>No accounts yet.</p>
-    {% endif %}
+{% if accounts %}
+<table class="account-table">
+    {% for account in accounts %}
+    <tbody>
+        <tr>
+            <td><strong>{{ account.name }}</strong></td>
+            <td>{{ account.account_type }}</td>
+            <td>{{ account.currency }}</td>
+        </tr>
+        <tr class="account-details">
+            <td colspan="2">
+                Last 4: ****{{ account.last4 }}
+                &middot; Statement dates: {{ date_input_formats[account.date_input_format] }}
+                &middot; {% if account.archived %}Archived{% else %}Active{% endif %}
+            </td>
+            <td class="actions">
+                <form method="post" action="/clients/{{ client.id }}/accounts/{{ account.id }}/{{ 'restore' if account.archived else 'archive' }}">
+                    <input type="hidden" name="show_archived" value="{{ '1' if show_archived else '' }}">
+                    <button type="submit" class="secondary outline">{{ 'Activate' if account.archived else 'Archive' }}</button>
+                </form>
+                <button type="button" class="outline" data-open-dialog="edit-account-{{ account.id }}">Edit</button>
+            </td>
+        </tr>
+    </tbody>
+    {% endfor %}
+</table>
+{% else %}
+<p>No accounts yet. Use Add account to create one.</p>
+{% endif %}
 
+<dialog id="add-account" {% if error_dialog == "add-account" %}open{% endif %}>
     <article>
-        <h3>Add account</h3>
+        <header><strong>Add account</strong></header>
+        {% if error_dialog == "add-account" and error %}
+        <p role="alert" class="error">{{ error }}</p>
+        {% endif %}
         <form method="post" action="/clients/{{ client.id }}/accounts">
-            <div class="grid">
-                <label>Name
-                    <input name="name" required maxlength="120" placeholder="e.g. TD Business Chequing">
-                </label>
-                <label>Type
-                    <select name="account_type">
-                        {% for type in account_types %}
-                        <option value="{{ type }}">{{ type }}</option>
-                        {% endfor %}
-                    </select>
-                </label>
-                <label>Currency
-                    <input name="currency" value="CAD" maxlength="3">
-                </label>
-                <label>Last 4 digits
-                    <input name="last4" required maxlength="4" inputmode="numeric" pattern="[0-9]{4}">
-                </label>
-                <label>Statement dates
-                    <select name="date_input_format">
-                        {% for value, label in date_input_formats.items() %}
-                        <option value="{{ value }}">{{ label }}</option>
-                        {% endfor %}
-                    </select>
-                </label>
-            </div>
-            <button type="submit">Add account</button>
+            <input type="hidden" name="show_archived" value="{{ '1' if show_archived else '' }}">
+            {{ account_fields(add_form, account_types, date_input_formats) }}
+            <footer class="dialog-actions">
+                <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
+                <button type="submit">Add account</button>
+            </footer>
         </form>
     </article>
-</section>
+</dialog>
+
+{% for account in accounts %}
+<dialog id="edit-account-{{ account.id }}" {% if error_dialog == "edit-account-" ~ account.id %}open{% endif %}>
+    <article>
+        <header><strong>Edit account</strong></header>
+        {% if error_dialog == "edit-account-" ~ account.id and error %}
+        <p role="alert" class="error">{{ error }}</p>
+        {% endif %}
+        <form method="post" action="/clients/{{ client.id }}/accounts/{{ account.id }}">
+            <input type="hidden" name="show_archived" value="{{ '1' if show_archived else '' }}">
+            {{ account_fields(account, account_types, date_input_formats) }}
+            <footer class="dialog-actions">
+                <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
+                <button type="submit">Save account</button>
+            </footer>
+        </form>
+    </article>
+</dialog>
+{% endfor %}
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', path='js/dialogs.js') }}" defer></script>
 {% endblock %}

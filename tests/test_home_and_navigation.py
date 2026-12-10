@@ -258,6 +258,71 @@ def test_expense_accounts_page_lists_only_expense_accounts(http):
     assert "TD Chequing" not in text
 
 
+def test_accounts_page_has_add_dialog_and_edit_dialog_per_account(http):
+    add_client(http)
+    add_account(http, name="TD Chequing")
+
+    text = http.get("/clients/1/accounts").text
+
+    assert 'data-open-dialog="add-account"' in text
+    assert '<dialog id="add-account"' in text
+    assert 'data-open-dialog="edit-account-1"' in text
+    assert '<dialog id="edit-account-1"' in text
+
+
+def test_accounts_row_buttons_put_archive_left_of_edit(http):
+    add_client(http)
+    add_account(http, name="TD Chequing")
+
+    text = http.get("/clients/1/accounts").text
+
+    assert text.index(">Archive</button>") < text.index('data-open-dialog="edit-account-1">Edit')
+
+
+def test_accounts_show_archived_link_and_archived_accounts(http):
+    add_client(http)
+    add_account(http, name="Old Card")
+    http.post("/clients/1/accounts/1/archive", data={"show_archived": ""}, follow_redirects=False)
+
+    active = http.get("/clients/1/accounts").text
+    archived = http.get("/clients/1/accounts?show_archived=1").text
+
+    assert "Old Card" not in active
+    assert "Old Card" in archived
+    assert ">Activate</button>" in archived
+    assert 'href="/clients/1/accounts?show_archived=1"' in active
+
+
+def test_failed_edit_reopens_that_account_dialog(http):
+    add_client(http)
+    add_account(http, name="TD Chequing")
+    add_account(http, name="Visa")
+
+    response = http.post(
+        "/clients/1/accounts/1",
+        data={"name": "Visa", "account_type": "Bank", "currency": "CAD", "last4": "1234"},
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 400
+    assert '<dialog id="edit-account-1" open>' in response.text
+    assert '<dialog id="edit-account-2" open>' not in response.text
+
+
+def test_failed_add_reopens_add_dialog(http):
+    add_client(http)
+
+    response = http.post(
+        "/clients/1/accounts",
+        data={"name": "", "account_type": "Bank", "currency": "CAD", "last4": "1234"},
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 400
+    assert '<dialog id="add-account" open>' in response.text
+    assert "Account name is required." in response.text
+
+
 def test_breadcrumb_returns_to_main_page(http):
     add_client(http)
 
