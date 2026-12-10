@@ -99,6 +99,33 @@
 {% endif %}
 
 <article>
+    <h2>Export</h2>
+    <p><small>Included transactions export to CSV. Excluded rows are left out. Unmatched included rows export with blank vendor or expense account.</small></p>
+    <form method="post" action="/clients/{{ client.id }}/statements/{{ statement.id }}/export">
+        <button type="submit">Export CSV</button>
+    </form>
+    {% if exports %}
+    <h3>Export history</h3>
+    <table>
+        <thead>
+            <tr><th>File</th><th>Created</th><th>Rows</th><th>Excluded</th><th></th></tr>
+        </thead>
+        <tbody>
+            {% for record in exports %}
+            <tr>
+                <td>{{ record.filename }}</td>
+                <td>{{ record.created_at }}</td>
+                <td>{{ record.row_count }}</td>
+                <td>{{ record.excluded_count }}</td>
+                <td class="actions"><a role="button" class="secondary outline" href="/clients/{{ client.id }}/statements/exports/{{ record.id }}/download">Download</a></td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% endif %}
+</article>
+
+<article>
     <h2>Payment keywords</h2>
     <p><small>Transactions containing these words are treated as payments or transfers and excluded. Changes apply on Rematch.</small></p>
     <ul>

@@ -3,7 +3,7 @@ from __future__ import annotations
 import sqlite3
 
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from starlette.responses import Response
 
 from ibk.deps import get_db
@@ -145,6 +145,7 @@ def _render_review(
     error: str | None = None,
     status: int = 200,
 ) -> Response:
+    from ibk.services import exports as exports_service
     from ibk.services import matching as matching_service
     from ibk.services import vendors as vendors_service
 
@@ -164,6 +165,7 @@ def _render_review(
             "vendors": vendors_service.list_vendors(conn, client_id),
             "expense_accounts": clients_service.list_expense_accounts(conn, client_id),
             "keywords": matching_service.list_keywords(conn, client_id),
+            "exports": exports_service.list_exports(conn, client_id, statement_id),
             "error": error,
             "status_labels": service.STATUS_LABELS,
         },
@@ -272,3 +274,39 @@ def _parse_optional_id(value: str, label: str) -> int | None:
     if not value.isdigit():
         raise ValidationError(f"Choose a valid {label}.")
     return int(value)
+
+
+@router.post("/{statement_id}/export")
+def export_statement(
+    request: Request,
+    client_id: int,
+    statement_id: int,
+    conn: sqlite3.Connection = Depends(get_db),
+) -> Response:
+    from ibk.services import exports as exports_service
+
+    config = request.app.state.config
+    try:
+        record = exports_service.create_export(
+            conn, config.upload_dir, client_id, statement_id, config.date_format
+        )
+    except ValidationError as exc:
+        return _render_review(
+            request, conn, client_id, statement_id, error=str(exc), status=400
+        )
+    path = exports_service.export_path(config.upload_dir, record)
+    return FileResponse(path, media_type="text/csv", filename=record.filename)
+
+
+@router.get("/exports/{export_id}/download")
+def download_export(
+    request: Request,
+    client_id: int,
+    export_id: int,
+    conn: sqlite3.Connection = Depends(get_db),
+) -> FileResponse:
+    from ibk.services import exports as exports_service
+
+    record = exports_service.get_export(conn, client_id, export_id)
+    path = exports_service.export_path(request.app.state.config.upload_dir, record)
+    return FileResponse(path, media_type="text/csv", filename=record.filename)
