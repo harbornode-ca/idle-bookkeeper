@@ -105,9 +105,6 @@ def extract_document(
             reads.append((page_no, data))
 
         result.statements.extend(_build_vision_statements(reads, account_type))
-        web_pages = [page_no for page_no, data in reads if data.get("page_type") == "web_page"]
-        if web_pages:
-            result.statements.append(_build_web_transactions(reads))
 
         periods = [
             boundary
@@ -115,6 +112,10 @@ def extract_document(
             for boundary in (statement.period_start, statement.period_end)
             if boundary is not None
         ]
+
+        web_pages = [page_no for page_no, data in reads if data.get("page_type") == "web_page"]
+        if web_pages:
+            result.statements.append(_build_web_transactions(reads, periods))
         cheque = _build_cheque_statement(
             reads, images_by_page, vision, date_input_format, periods, tokens_by_page
         )
@@ -446,8 +447,11 @@ def _cheque_transaction(
     )
 
 
-def _build_web_transactions(reads: list[tuple[int, dict[str, Any]]]) -> ParsedStatement:
-    # Online-banking pages carry their own year in each date, so no period is needed.
+def _build_web_transactions(
+    reads: list[tuple[int, dict[str, Any]]], periods: list[date] | None = None
+) -> ParsedStatement:
+    # Dates must always carry a year: use the printed year when present,
+    # otherwise resolve it from the statement periods in the same file.
     web = ParsedStatement(source="web")
     for page_no, data in reads:
         if data.get("page_type") != "web_page":
@@ -457,10 +461,16 @@ def _build_web_transactions(reads: list[tuple[int, dict[str, Any]]]) -> ParsedSt
             txn = _vision_transaction(row, page_no)
             if txn is None:
                 continue
-            month, day, year = parse_month_day(txn.printed_date)
-            if year is None:
-                continue
-            txn.txn_date = date(year, month, day)
+            txn_date, ambiguous = parse_written_date(txn.printed_date, "auto", periods or [])
+            if txn_date is None:
+                txn.txn_date = date.today()
+                txn.low_confidence = True
+                txn.confidence_notes = "date year assumed from import date; verify"
+            else:
+                txn.txn_date = txn_date
+                if ambiguous:
+                    txn.low_confidence = True
+                    txn.confidence_notes = "date ambiguous, day/month order assumed; verify"
             web.transactions.append(txn)
     return web
 
@@ -529,7 +539,13 @@ def _resolve_dates(statement: ParsedStatement, account_type: str) -> None:
     if statement.period_start is None or statement.period_end is None:
         raise ExtractionError("A statement period could not be read from the document")
     for txn in statement.transactions:
-        month, day, _year = parse_month_day(txn.printed_date)
+        month, day, year = parse_month_day(txn.printed_date)
+        if year is not None:
+            try:
+                txn.txn_date = date(year, month, day)
+                continue
+            except ValueError:
+                pass
         txn.txn_date = resolve_date(month, day, statement.period_start, statement.period_end)
 
 

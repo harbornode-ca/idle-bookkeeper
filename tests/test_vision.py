@@ -193,3 +193,38 @@ def test_read_cheques_page_returns_list():
     assert client.read_cheques_page(b"png") == body["cheques"]
     sent = json.loads(calls[0].content)["messages"][0]["content"][0]["text"]
     assert "several cheques" in sent
+
+
+def test_web_transaction_without_year_resolves_from_periods():
+    from datetime import date
+
+    from ibk.services.extraction.pipeline import _build_web_transactions
+
+    reads = [
+        (25, {
+            "page_type": "web_page",
+            "transactions": [
+                {"date": "Oct 02", "description": "online purchase", "debit": "10.00", "credit": None},
+                {"date": "02/10", "description": "ambiguous", "debit": "5.00", "credit": None},
+                {"date": "2024-01-15", "description": "printed year", "debit": "7.00", "credit": None},
+            ],
+        })
+    ]
+
+    web = _build_web_transactions(reads, [date(2025, 8, 29), date(2025, 9, 29)])
+
+    assert [str(t.txn_date) for t in web.transactions] == ["2025-10-02", "2025-10-02", "2024-01-15"]
+    assert web.transactions[0].low_confidence is False
+    assert web.transactions[1].low_confidence is True
+
+
+def test_vision_transaction_printed_year_is_used():
+    page = statement_page("AUG 29/25", "SEP 29/25", "0.00", "0.00", "0.00", [])
+    page["transactions"] = [
+        {"date": "SEP05/24", "description": "old", "cheque_no": "", "debit": "1.00",
+         "credit": None, "balance": None}
+    ]
+
+    statements = _build_vision_statements([(1, page)], "Bank")
+
+    assert statements[0].transactions[0].txn_date.isoformat() == "2024-09-05"
