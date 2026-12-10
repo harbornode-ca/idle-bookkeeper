@@ -4,7 +4,7 @@ from pathlib import Path
 from ibk.services.extraction.models import ExtractionResult, ParsedStatement
 
 
-def stub_extractor(path: Path, account_type: str) -> ExtractionResult:
+def stub_extractor(path: Path, account_type: str, date_input_format: str = "auto") -> ExtractionResult:
     """Stands in for real extraction where a test only checks job and status handling."""
     statement = ParsedStatement(
         source="text",

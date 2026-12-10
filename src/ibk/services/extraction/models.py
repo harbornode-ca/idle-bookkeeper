@@ -15,6 +15,10 @@ class ParsedTransaction:
     reference: str = ""
     page_no: int = 0
     txn_date: date | None = None
+    payee: str = ""
+    memo: str = ""
+    low_confidence: bool = False
+    confidence_notes: str = ""
 
 
 @dataclass
@@ -31,6 +35,7 @@ class ParsedStatement:
     credit_total_cents: int | None = None
     transactions: list[ParsedTransaction] = field(default_factory=list)
     discarded_reason: str = ""
+    note: str = ""
 
 
 @dataclass(frozen=True)

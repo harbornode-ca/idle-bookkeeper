@@ -50,6 +50,45 @@ Rules:
 - Skip the balance forward row. Include only transactions printed on this page.
 - Return null for anything you cannot read. Do not guess."""
 
+LOCATE_PROMPT = """Locate each cheque in this image.
+Return only a JSON object: {"cheques": [{"x_min": int, "y_min": int, "x_max": int, "y_max": int}]}
+Coordinates are 0-1000 relative to the image width and height.
+Give a tight box around each whole cheque. Return an empty list when there are no cheques."""
+
+CHEQUES_PAGE_PROMPT = """This page image may contain several cheques, front and back.
+Read every cheque FRONT (the signed side with a payee and amount). Ignore backs (endorsements).
+Use any printed caption above a cheque (cheque number and amount) when present.
+Return only a JSON object:
+{"cheques": [{
+  "payee": "name the cheque is paid to, or null",
+  "date": "date exactly as written, or null",
+  "amount_numerals": "amount written in digits, e.g. 123.45, or null",
+  "amount_words": "amount written in words, transcribed exactly, or null",
+  "cheque_no": "cheque number, or empty string",
+  "memo": "memo line text, or empty string",
+  "confidence": "high" or "low",
+  "uncertain_fields": ["field names you are unsure of"],
+  "side": "front" or "back"
+}]}
+Transcribe handwriting as best you can. Do not guess unreadable text."""
+
+CHEQUE_PROMPT = """You are reading one cheque image. Transcribe it, including handwriting.
+Return only a JSON object:
+{
+  "payee": "name the cheque is paid to, or null",
+  "date": "date exactly as written, or null",
+  "amount_numerals": "amount written in digits, e.g. 123.45, or null",
+  "amount_words": "amount written in words, transcribed exactly, or null",
+  "cheque_no": "cheque number, or empty string",
+  "memo": "memo line text, or empty string",
+  "confidence": "high" or "low",
+  "uncertain_fields": ["field names you are unsure of"],
+  "side": "front" or "back"
+}
+Do not guess unreadable text. Use null and low confidence instead.
+If this is the back of a cheque (an endorsement, usually mostly blank), set "side" to "back"
+and use null for the fields above."""
+
 
 class VisionClient:
     def __init__(
@@ -66,17 +105,37 @@ class VisionClient:
         self.last_tokens = 0
 
     def read_page(self, png: bytes) -> dict[str, Any]:
+        return self._read_json(png, PAGE_PROMPT)
+
+    def locate_cheques(self, png: bytes) -> list[dict[str, Any]]:
+        data = self._read_json(png, LOCATE_PROMPT)
+        boxes = data.get("cheques")
+        if not isinstance(boxes, list):
+            return []
+        return [box for box in boxes if isinstance(box, dict)]
+
+    def read_cheques_page(self, png: bytes) -> list[dict[str, Any]]:
+        data = self._read_json(png, CHEQUES_PAGE_PROMPT)
+        cheques = data.get("cheques")
+        if not isinstance(cheques, list):
+            return []
+        return [cheque for cheque in cheques if isinstance(cheque, dict)]
+
+    def read_cheque(self, png: bytes) -> dict[str, Any]:
+        return self._read_json(png, CHEQUE_PROMPT)
+
+    def _read_json(self, png: bytes, prompt: str) -> dict[str, Any]:
         last_error: Exception | None = None
         self.last_tokens = 0
         for _ in range(MAX_ATTEMPTS):
-            content = self._request(png)
+            content = self._request(png, prompt)
             try:
                 return json.loads(_strip_fences(content))
             except json.JSONDecodeError as exc:
                 last_error = exc
         raise ExtractionError(f"OCR returned invalid JSON: {last_error}")
 
-    def _request(self, png: bytes) -> str:
+    def _request(self, png: bytes, prompt: str) -> str:
         image = base64.b64encode(png).decode("ascii")
         body = {
             "model": self.model,
@@ -85,7 +144,7 @@ class VisionClient:
                 {
                     "role": "user",
                     "content": [
-                        {"type": "text", "text": PAGE_PROMPT},
+                        {"type": "text", "text": prompt},
                         {
                             "type": "image_url",
                             "image_url": {"url": f"data:image/png;base64,{image}"},
@@ -129,6 +188,8 @@ def render_pages(path: Path) -> list[bytes]:
 
 
 def _strip_fences(text: str) -> str:
+    if not isinstance(text, str):
+        return ""
     stripped = text.strip()
     if stripped.startswith("```"):
         stripped = stripped.strip("`")

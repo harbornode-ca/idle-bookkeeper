@@ -14,7 +14,7 @@ from ibk.services.clients import NotFoundError, ValidationError, get_client
 from ibk.services.extraction.models import ExtractionResult, ParsedStatement
 from ibk.services.extraction.reconcile import Check, describe, is_reconciled, reconcile
 
-Extractor = Callable[[Path, str], ExtractionResult]
+Extractor = Callable[[Path, str, str], ExtractionResult]
 
 CHUNK_SIZE = 1024 * 1024
 MAX_NAME_LENGTH = 200
@@ -220,7 +220,7 @@ def process_statement(
     extractor: Extractor,
 ) -> None:
     row = conn.execute(
-        "SELECT s.stored_path, s.sha256, a.account_type FROM statements s "
+        "SELECT s.stored_path, s.sha256, a.account_type, a.date_input_format FROM statements s "
         "JOIN accounts a ON a.id = s.account_id WHERE s.id = ?",
         (statement_id,),
     ).fetchone()
@@ -233,7 +233,7 @@ def process_statement(
     if not path.is_file() or _sha256_of(path) != row["sha256"]:
         raise RuntimeError("The stored file is missing or has changed.")
 
-    result = extractor(path, row["account_type"])
+    result = extractor(path, row["account_type"], row["date_input_format"] or "auto")
     store_extraction(conn, statement_id, result)
 
 
@@ -252,6 +252,8 @@ def store_extraction(conn: sqlite3.Connection, statement_id: int, result: Extrac
             )
 
         considered: list[tuple[ParsedStatement, list[Check]]] = []
+        cheque_problems: list[str] = []
+        cheque_transactions = 0
         for position, parsed in enumerate(result.statements, start=1):
             if parsed.discarded_reason:
                 message = f"Discarded: {parsed.discarded_reason}"
@@ -259,6 +261,16 @@ def store_extraction(conn: sqlite3.Connection, statement_id: int, result: Extrac
             elif parsed.source == "web":
                 message = "Online banking page: transactions after the statement periods"
                 reconciled = False
+            elif parsed.source == "cheque":
+                message = parsed.note or f"{len(parsed.transactions)} cheque(s) extracted"
+                reconciled = False
+                cheque_transactions = len(parsed.transactions)
+                if parsed.note:
+                    cheque_problems.append(parsed.note)
+                for txn in parsed.transactions:
+                    if txn.low_confidence:
+                        label = txn.cheque_no or txn.description
+                        cheque_problems.append(f"Cheque {label}: {txn.confidence_notes}".rstrip(": "))
             else:
                 checks = reconcile(parsed, account_type)
                 considered.append((parsed, checks))
@@ -266,17 +278,15 @@ def store_extraction(conn: sqlite3.Connection, statement_id: int, result: Extrac
                 reconciled = is_reconciled(checks)
             _insert_period(conn, statement_id, position, parsed, message, reconciled)
 
-        if not considered:
-            status = STATUS_NEEDS_REVIEW
-            error = "No statement transactions were found in this file."
-        elif all(is_reconciled(checks) for _, checks in considered):
-            status = STATUS_EXTRACTED
-            error = None
+        problems = [
+            describe(checks) for _, checks in considered if not is_reconciled(checks)
+        ] + cheque_problems
+        if considered or cheque_transactions:
+            status = STATUS_NEEDS_REVIEW if problems else STATUS_EXTRACTED
+            error = "; ".join(problems) if problems else None
         else:
             status = STATUS_NEEDS_REVIEW
-            error = "; ".join(
-                describe(checks) for _, checks in considered if not is_reconciled(checks)
-            )
+            error = "No statement transactions were found in this file."
 
         conn.execute(
             "UPDATE statements SET status = ?, error = ?, ocr_tokens = ?, "
@@ -321,8 +331,9 @@ def _insert_period(
     for txn in parsed.transactions:
         conn.execute(
             "INSERT INTO transactions (period_id, statement_id, txn_date, description, "
-            "direction, amount_cents, balance_cents, cheque_no, reference, page_no) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "direction, amount_cents, balance_cents, cheque_no, reference, page_no, "
+            "payee, memo, low_confidence, confidence_notes) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 cursor.lastrowid,
                 statement_id,
@@ -334,6 +345,10 @@ def _insert_period(
                 txn.cheque_no,
                 txn.reference,
                 txn.page_no,
+                txn.payee,
+                txn.memo,
+                int(txn.low_confidence),
+                txn.confidence_notes,
             ),
         )
 
@@ -342,7 +357,8 @@ def list_transactions(conn: sqlite3.Connection, client_id: int, statement_id: in
     get_statement(conn, client_id, statement_id)
     return conn.execute(
         "SELECT txn_date, description, direction, amount_cents, balance_cents, cheque_no, "
-        "reference, page_no FROM transactions WHERE statement_id = ? ORDER BY txn_date, id",
+        "reference, page_no, payee, memo, low_confidence, confidence_notes "
+        "FROM transactions WHERE statement_id = ? ORDER BY txn_date, id",
         (statement_id,),
     ).fetchall()
 

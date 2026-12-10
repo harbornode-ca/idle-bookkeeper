@@ -156,3 +156,40 @@ def test_tokens_from_the_response_are_recorded():
     client.read_page(b"png")
 
     assert client.last_tokens == 1200
+
+
+def test_locate_cheques_returns_boxes():
+    body = {"cheques": [{"x_min": 10, "y_min": 20, "x_max": 400, "y_max": 300}]}
+    client, calls = client_with([completion(json.dumps(body))])
+
+    boxes = client.locate_cheques(b"png")
+
+    assert boxes == body["cheques"]
+    sent = json.loads(calls[0].content)["messages"][0]["content"][0]["text"]
+    assert "Locate each cheque" in sent
+
+
+def test_read_cheque_returns_fields():
+    body = {"payee": "Joe", "amount_numerals": "12.00", "confidence": "high"}
+    client, calls = client_with([completion(json.dumps(body))])
+
+    assert client.read_cheque(b"png") == body
+    sent = json.loads(calls[0].content)["messages"][0]["content"][0]["text"]
+    assert "cheque image" in sent
+
+
+def test_empty_content_is_an_error_not_a_crash():
+    body = {"choices": [{"message": {"content": None}}]}
+    client, _ = client_with([httpx.Response(200, json=body), httpx.Response(200, json=body)])
+
+    with pytest.raises(ExtractionError, match="invalid JSON"):
+        client.read_page(b"png")
+
+
+def test_read_cheques_page_returns_list():
+    body = {"cheques": [{"payee": "Joe", "amount_numerals": "12.00"}]}
+    client, calls = client_with([completion(json.dumps(body))])
+
+    assert client.read_cheques_page(b"png") == body["cheques"]
+    sent = json.loads(calls[0].content)["messages"][0]["content"][0]["text"]
+    assert "several cheques" in sent

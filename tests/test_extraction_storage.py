@@ -15,7 +15,7 @@ CREDIT_SAMPLE = TESTING / "credit-statement.pdf"
 BANK_SAMPLE = TESTING / "bank-statement.pdf"
 
 
-def text_extractor(path: Path, account_type: str) -> ExtractionResult:
+def text_extractor(path: Path, account_type: str, date_input_format: str = "auto") -> ExtractionResult:
     return extract_document(path, account_type, None)
 
 
@@ -208,3 +208,57 @@ def test_online_transactions_are_stored_and_do_not_affect_status(setup):
     assert status == service.STATUS_EXTRACTED
     rows = service.list_transactions(conn, client_id, statement_id)
     assert [r["description"] for r in rows] == ["IH221"]
+
+
+def test_cheque_transactions_are_stored_with_confidence(setup):
+    from ibk.services.extraction.models import ParsedStatement, ParsedTransaction
+    from datetime import date
+
+    conn, database, upload_dir, client_id = setup
+    account_id = add_account(conn, client_id, "Bank")
+    statement_id = service.save_upload(
+        conn, upload_dir, 50, client_id, account_id, "cheques.pdf", io.BytesIO(b"%PDF-1.4 x")
+    )
+    clean = ParsedTransaction(
+        printed_date="24/03/2025", description="E.M.E Engineering Inc", direction="debit",
+        amount_cents=397760, cheque_no="0019", txn_date=date(2025, 3, 24),
+        payee="E.M.E Engineering Inc", memo="INV 1062",
+    )
+    flagged = ParsedTransaction(
+        printed_date="04/03/2025", description="Landlord Co", direction="debit",
+        amount_cents=150000, cheque_no="0020", txn_date=date(2025, 3, 4),
+        payee="Landlord Co", low_confidence=True,
+        confidence_notes="amount differs between numerals and words",
+    )
+    cheques = ParsedStatement(source="cheque", pages=[1], transactions=[clean, flagged])
+
+    status = service.store_extraction(conn, statement_id, ExtractionResult(statements=[cheques]))
+
+    assert status == service.STATUS_NEEDS_REVIEW
+    error = service.get_statement(conn, client_id, statement_id).error
+    assert "Cheque 0020" in error
+    rows = service.list_transactions(conn, client_id, statement_id)
+    assert rows[0]["payee"] == "Landlord Co"
+    assert rows[1]["memo"] == "INV 1062"
+    assert rows[1]["low_confidence"] == 0
+
+
+def test_clean_cheques_only_file_is_extracted(setup):
+    from ibk.services.extraction.models import ParsedStatement, ParsedTransaction
+    from datetime import date
+
+    conn, database, upload_dir, client_id = setup
+    account_id = add_account(conn, client_id, "Bank")
+    statement_id = service.save_upload(
+        conn, upload_dir, 50, client_id, account_id, "cheque.pdf", io.BytesIO(b"%PDF-1.4 x")
+    )
+    txn = ParsedTransaction(
+        printed_date="24/03/2025", description="E.M.E Engineering Inc", direction="debit",
+        amount_cents=397760, cheque_no="0019", txn_date=date(2025, 3, 24),
+        payee="E.M.E Engineering Inc",
+    )
+    cheques = ParsedStatement(source="cheque", pages=[1], transactions=[txn])
+
+    status = service.store_extraction(conn, statement_id, ExtractionResult(statements=[cheques]))
+
+    assert status == service.STATUS_EXTRACTED

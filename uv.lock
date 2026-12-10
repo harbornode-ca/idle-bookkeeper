@@ -439,12 +439,13 @@ wheels = [
 
 [[package]]
 name = "ibk"
-version = "0.0.9"
+version = "0.0.10"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi" },
     { name = "jinja2" },
     { name = "pdfplumber" },
+    { name = "pillow" },
     { name = "pypdfium2" },
     { name = "python-multipart" },
     { name = "uvicorn" },
@@ -461,6 +462,7 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
     { name = "jinja2", specifier = ">=3.1" },
     { name = "pdfplumber", specifier = ">=0.11.11" },
+    { name = "pillow", specifier = ">=13.0.0" },
     { name = "pypdfium2", specifier = ">=5.15.2" },
     { name = "python-multipart", specifier = ">=0.0.34" },
     { name = "uvicorn", specifier = ">=0.30" },
