@@ -89,3 +89,12 @@ def test_period_with_full_month_names():
         date(2026, 6, 26),
         date(2026, 7, 25),
     )
+
+
+def test_format_money_cents():
+    from ibk.services.extraction.parsing import format_money_cents
+
+    assert format_money_cents(116292) == "$1,162.92"
+    assert format_money_cents(-2599) == "-$25.99"
+    assert format_money_cents(500) == "$5.00"
+    assert format_money_cents(0) == "$0.00"

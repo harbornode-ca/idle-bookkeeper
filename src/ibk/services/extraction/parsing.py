@@ -41,6 +41,12 @@ class ExtractionError(Exception):
     pass
 
 
+def format_money_cents(cents: int) -> str:
+    sign = "-" if cents < 0 else ""
+    cents = abs(cents)
+    return f"{sign}${cents // 100:,}.{cents % 100:02d}"
+
+
 def parse_money_cents(text: str) -> int:
     value = text.strip().replace(" ", "")
     negative = value.startswith("-") or value.startswith("(") or value.endswith(")")

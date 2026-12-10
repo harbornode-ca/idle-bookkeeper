@@ -49,6 +49,7 @@ def test_wrong_debit_total_is_reported():
 
     assert not is_reconciled(checks)
     assert "debit total" in describe(checks)
+    assert "$1,420.12" in describe(checks)
 
 
 def test_missing_closing_balance_is_not_reconciled():

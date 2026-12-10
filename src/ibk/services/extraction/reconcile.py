@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ibk.services.extraction.models import ParsedStatement
+from ibk.services.extraction.parsing import format_money_cents
 
 
 @dataclass(frozen=True)
@@ -22,8 +23,8 @@ def reconcile(statement: ParsedStatement, account_type: str) -> list[Check]:
     if statement.debit_total_cents is None or statement.credit_total_cents is None:
         checks.append(Check("summary totals", False, "debit or credit total not found"))
     else:
-        checks.append(_compare("debit total", debit_sum, statement.debit_total_cents))
-        checks.append(_compare("credit total", credit_sum, statement.credit_total_cents))
+        checks.append(_compare("debit total", debit_sum, statement.debit_total_cents, money=True))
+        checks.append(_compare("credit total", credit_sum, statement.credit_total_cents, money=True))
     if statement.debit_count is not None:
         checks.append(_compare("debit count", len(debits), statement.debit_count))
     if statement.credit_count is not None:
@@ -34,7 +35,7 @@ def reconcile(statement: ParsedStatement, account_type: str) -> list[Check]:
             expected = statement.opening_cents + debit_sum - credit_sum
         else:
             expected = statement.opening_cents - debit_sum + credit_sum
-        checks.append(_compare("balance", expected, statement.closing_cents))
+        checks.append(_compare("balance", expected, statement.closing_cents, money=True))
     else:
         checks.append(Check("balance", False, "opening or closing balance not found"))
     return checks
@@ -51,7 +52,8 @@ def describe(checks: list[Check]) -> str:
     return "; ".join(f"{check.name}: {check.detail}" for check in failed)
 
 
-def _compare(name: str, computed: int, expected: int) -> Check:
+def _compare(name: str, computed: int, expected: int, money: bool = False) -> Check:
     if computed == expected:
         return Check(name, True, "matches")
-    return Check(name, False, f"found {computed}, statement shows {expected}")
+    fmt = format_money_cents if money else str
+    return Check(name, False, f"found {fmt(computed)}, statement shows {fmt(expected)}")

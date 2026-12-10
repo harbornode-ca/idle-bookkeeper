@@ -204,3 +204,25 @@ td.actions form button {
 main:has(.sticky-actions) {
     padding-bottom: 6rem;
 }
+
+.txn-item {
+    border-top: 1px solid var(--pico-table-border-color);
+    border-bottom: 1px solid var(--pico-table-border-color);
+    padding: 0.5rem 0;
+}
+
+.txn-line {
+    margin: 0.25rem 0;
+}
+
+.txn-line select {
+    display: inline-block;
+    width: auto;
+    margin: 0 0.5rem 0 0;
+    padding: 0.2rem 0.5rem;
+}
+
+.txn-line input[type="checkbox"] {
+    display: inline-block;
+    margin: 0 0 0 0.25rem;
+}

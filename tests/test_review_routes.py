@@ -169,3 +169,13 @@ def test_included_rows_have_enabled_selections(http):
     text = http.get("/clients/1/statements/1/review").text
 
     assert 'name="vendor_1" class="txn-select" disabled' not in text
+
+
+def test_review_amounts_are_formatted_as_money(http):
+    text = http.get("/clients/1/statements/1/review").text
+
+    assert "$25.00" in text
+    assert "-$25.00" in text
+    assert "Date:</strong> 2025-09-05" in text
+    assert "Vendor:</strong>" in text
+    assert "Expense Account:</strong>" in text
