@@ -55,7 +55,7 @@
             </td>
             <td>{% if txn.direction == "credit" %}-{% endif %}{{ "%.2f"|format(txn.amount_cents / 100) }}</td>
             <td>
-                <select form="txn-{{ txn.id }}" name="vendor_id">
+                <select form="txn-{{ txn.id }}" name="vendor_id" class="txn-select" {% if txn.excluded %}disabled{% endif %}>
                     <option value="">None</option>
                     {% for vendor in vendors %}
                     <option value="{{ vendor.id }}" {% if vendor.id == txn.vendor_id %}selected{% endif %}>{{ vendor.name }}</option>
@@ -63,7 +63,7 @@
                 </select>
             </td>
             <td>
-                <select form="txn-{{ txn.id }}" name="expense_account_id">
+                <select form="txn-{{ txn.id }}" name="expense_account_id" class="txn-select" {% if txn.excluded %}disabled{% endif %}>
                     <option value="">None</option>
                     {% for expense in expense_accounts %}
                     <option value="{{ expense.id }}" {% if expense.id == txn.expense_account_id %}selected{% endif %}>{{ expense.name }}</option>
@@ -71,7 +71,7 @@
                 </select>
             </td>
             <td>
-                <input form="txn-{{ txn.id }}" type="checkbox" name="included" value="1" {% if not txn.excluded %}checked{% endif %}>
+                <input form="txn-{{ txn.id }}" type="checkbox" name="included" value="1" class="include-toggle" {% if not txn.excluded %}checked{% endif %}>
             </td>
             <td>
                 {% if txn.excluded %}
@@ -149,4 +149,8 @@
         <button type="submit" class="secondary outline">Add keyword</button>
     </form>
 </article>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', path='js/review.js') }}" defer></script>
 {% endblock %}

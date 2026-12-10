@@ -106,3 +106,23 @@ def test_review_for_missing_statement_is_not_found(http):
     response = http.get("/clients/1/statements/999/review")
 
     assert response.status_code == 404
+
+
+def test_excluded_rows_have_disabled_selections(http):
+    http.post("/clients/1/statements/1/rematch", follow_redirects=False)
+
+    text = http.get("/clients/1/statements/1/review?view=excluded").text
+
+    # PAYROLL (txn 2) is excluded: its selects start disabled...
+    assert 'name="vendor_id" class="txn-select" disabled' in text
+    assert 'name="expense_account_id" class="txn-select" disabled' in text
+    # ...and the include toggle + JS hook are present to re-enable them.
+    assert 'class="include-toggle"' in text
+    assert "js/review.js" in text
+
+
+def test_included_rows_have_enabled_selections(http):
+    text = http.get("/clients/1/statements/1/review").text
+
+    assert 'name="vendor_id" class="txn-select"  >' in text or 'name="vendor_id" class="txn-select" >' in text
+    assert 'name="vendor_id" class="txn-select" disabled' not in text
