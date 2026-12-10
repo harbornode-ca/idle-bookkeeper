@@ -17,8 +17,8 @@ _ROW_END = re.compile(r"^(.*?)\s*(-?\$[\d,]+\.\d{2})$")
 _AMOUNT_ONLY = re.compile(r"^-?\$[\d,]+\.\d{2}$")
 _FOREIGN_DETAIL = re.compile(r"^\d[\d,]*\.\d{2}\s+[A-Z]{3}\b")
 _PERIOD = re.compile(
-    r"Statement period:\s*([A-Za-z]{3,4}\.?\s*\d{1,2},\s*\d{4})\s*-\s*"
-    r"([A-Za-z]{3,4}\.?\s*\d{1,2},\s*\d{4})"
+    r"Statement period:\s*([A-Za-z]{3,9}\.?\s*\d{1,2},\s*\d{4})\s*-\s*"
+    r"([A-Za-z]{3,9}\.?\s*\d{1,2},\s*\d{4})"
 )
 _MONEY = r"(-?\$[\d,]+\.\d{2})"
 

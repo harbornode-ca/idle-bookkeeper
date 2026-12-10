@@ -58,3 +58,23 @@ def test_dates_resolved_from_period(statement):
 
     assert min(dates) == "2026-09-25"
     assert max(dates) == "2026-10-22"
+
+
+def test_full_month_name_period():
+    from ibk.services.extraction.credit_text import CardPage, build_card_statement
+
+    text = (
+        "Account summary\n"
+        "Previous Balance $866.30\n"
+        "+ Purchases $10.00\n"
+        "- Payments _ Thank you $0.00\n"
+        "- Other credits $0.00\n"
+        "Statement Balance $876.30\n"
+        "Statement period: June 26, 2026 - July 25, 2026\n"
+        "01/07 02/07 SOME STORE $10.00\n"
+    )
+    statement = build_card_statement([CardPage(1, text, text)])
+
+    assert statement.period_start.isoformat() == "2026-06-26"
+    assert statement.period_end.isoformat() == "2026-07-25"
+    assert statement.transactions[0].txn_date.isoformat() == "2026-07-01"

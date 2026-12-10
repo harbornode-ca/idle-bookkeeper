@@ -17,10 +17,21 @@ MONTHS = {
     "OCT": 10,
     "NOV": 11,
     "DEC": 12,
+    "JANUARY": 1,
+    "FEBRUARY": 2,
+    "MARCH": 3,
+    "APRIL": 4,
+    "JUNE": 6,
+    "JULY": 7,
+    "AUGUST": 8,
+    "SEPTEMBER": 9,
+    "OCTOBER": 10,
+    "NOVEMBER": 11,
+    "DECEMBER": 12,
 }
 
 _MONTH_DAY = re.compile(
-    r"^\s*([A-Za-z]{3,4})\.?\s*(\d{1,2})(?:\s*[/,]?\s*(\d{4}|\d{2}))?\s*$"
+    r"^\s*([A-Za-z]{3,9})\.?\s*(\d{1,2})(?:\s*[/,]?\s*(\d{4}|\d{2}))?\s*$"
 )
 _DAY_MONTH = re.compile(r"^\s*(\d{2})/(\d{2})\s*$")
 _AMOUNT = re.compile(r"^\(?-?\$?-?\d{1,3}(?:,\d{3})*\.\d{2}\)?$|^\(?-?\$?-?\d+\.\d{2}\)?$")

@@ -70,3 +70,22 @@ def test_period_with_year_on_both_ends():
 def test_period_without_year_is_an_error():
     with pytest.raises(ExtractionError):
         parse_period("AUG 29", "SEP 29")
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("June 26, 2026", (6, 26, 2026)),
+        ("September 5, 2026", (9, 5, 2026)),
+        ("SEPTEMBER 05 2026", (9, 5, 2026)),
+    ],
+)
+def test_full_month_names(text, expected):
+    assert parse_month_day(text) == expected
+
+
+def test_period_with_full_month_names():
+    assert parse_period("June 26, 2026", "July 25, 2026") == (
+        date(2026, 6, 26),
+        date(2026, 7, 25),
+    )
