@@ -255,6 +255,21 @@ def set_expense_account_archived(
     _set_archived(conn, "expense_accounts", expense_account_id, client_id, archived)
 
 
+_COUNTABLE_TABLES = {"clients", "accounts", "expense_accounts", "vendors"}
+
+
+def count_archived(conn: sqlite3.Connection, table: str, client_id: int | None = None) -> int:
+    if table not in _COUNTABLE_TABLES:
+        raise ValueError(f"Cannot count archived rows in {table}")
+    if table == "clients":
+        row = conn.execute("SELECT COUNT(*) FROM clients WHERE archived = 1").fetchone()
+    else:
+        row = conn.execute(
+            f"SELECT COUNT(*) FROM {table} WHERE client_id = ? AND archived = 1", (client_id,)
+        ).fetchone()
+    return row[0]
+
+
 def clean_name(value: str, label: str) -> str:
     value = value.strip()
     if not value:

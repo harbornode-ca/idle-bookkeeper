@@ -46,6 +46,7 @@ def _render_list(
                 conn, client_id, include_archived=True
             ),
             "show_archived": show_archived,
+            "archived_count": clients_service.count_archived(conn, "vendors", client_id),
             "add_form": form or {"name": "", "default_expense_account_id": ""},
             "error": error,
             "error_dialog": error_dialog,

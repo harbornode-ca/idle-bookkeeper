@@ -11,7 +11,7 @@
     {% if show_archived %}
     <a href="/clients/{{ client.id }}/expense-accounts">Hide archived</a>
     {% else %}
-    <a href="/clients/{{ client.id }}/expense-accounts?show_archived=1">Show archived</a>
+    <a href="/clients/{{ client.id }}/expense-accounts?show_archived=1">Show archived ({{ archived_count }})</a>
     {% endif %}
 </p>
 

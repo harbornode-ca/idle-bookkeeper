@@ -357,6 +357,28 @@ def test_failed_expense_edit_reopens_its_dialog(http):
     assert '<dialog id="edit-expense-1" open>' in response.text
 
 
+def test_show_archived_link_shows_count_only_when_hidden(http):
+    add_client(http)
+    add_account(http, name="Old Card")
+    http.post("/clients/1/accounts/1/archive", data={"show_archived": ""}, follow_redirects=False)
+
+    hidden = http.get("/clients/1/accounts").text
+    shown = http.get("/clients/1/accounts?show_archived=1").text
+
+    assert "Show archived (1)</a>" in hidden
+    assert "Show archived" not in shown
+    assert "Hide archived</a>" in shown
+
+
+def test_main_page_show_archived_count(http):
+    add_client(http, name="Acme Ltd")
+    add_client(http, name="Other Co")
+    http.post("/clients/1/archive", data={"show_archived": ""}, follow_redirects=False)
+
+    assert "Show archived (1)</a>" in http.get("/").text
+    assert "Hide archived</a>" in http.get("/?show_archived=1").text
+
+
 def test_breadcrumb_returns_to_main_page(http):
     add_client(http)
 

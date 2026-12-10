@@ -31,6 +31,7 @@ def render_clients_page(
         {
             "clients": service.list_clients(conn, include_archived=show_archived),
             "show_archived": show_archived,
+            "archived_count": service.count_archived(conn, "clients"),
             "form": form or {"name": ""},
             "error": error,
         },
@@ -95,6 +96,7 @@ def render_accounts(
             "client": service.get_client(conn, client_id),
             "accounts": service.list_accounts(conn, client_id, include_archived=show_archived),
             "show_archived": show_archived,
+            "archived_count": service.count_archived(conn, "accounts", client_id),
             "account_types": service.ACCOUNT_TYPES,
             "date_input_formats": service.DATE_INPUT_FORMATS,
             "error": error,
@@ -131,6 +133,7 @@ def render_expense_accounts(
                 conn, client_id, include_archived=show_archived
             ),
             "show_archived": show_archived,
+            "archived_count": service.count_archived(conn, "expense_accounts", client_id),
             "error": error,
             "error_dialog": error_dialog,
             "add_form": form or {"name": ""},
