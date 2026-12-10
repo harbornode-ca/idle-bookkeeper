@@ -45,6 +45,8 @@ Rules:
   "web_page" is a screenshot of online banking. Use "other" for anything else.
 - Amounts are plain numbers as printed, for example 1,243.99. Do not include currency symbols.
 - Put each amount in the column it is printed under. Never put one amount in both columns.
+- On online banking pages, the Withdrawals column is "debit" and the Deposits column is "credit".
+- For online banking pages, include the year in each date, as printed.
 - Skip the balance forward row. Include only transactions printed on this page.
 - Return null for anything you cannot read. Do not guess."""
 

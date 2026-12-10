@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -87,8 +88,68 @@ def extract_document(path: Path, account_type: str, vision: VisionClient | None)
                 )
             )
         result.statements.extend(_build_vision_statements(reads, account_type))
+        web_pages = [page_no for page_no, data in reads if data.get("page_type") == "web_page"]
+        if web_pages:
+            result.statements.append(_build_web_transactions(reads))
 
+    result.statements = apply_overlap_rules(result.statements)
     return result
+
+
+def apply_overlap_rules(statements: list[ParsedStatement]) -> list[ParsedStatement]:
+    """Discard statements whose period overlaps an earlier one, and online-banking
+    transactions that fall inside any accepted statement period."""
+    accepted: list[tuple[date, date]] = []
+    result: list[ParsedStatement] = []
+    for statement in statements:
+        if statement.source == "web":
+            continue
+        if statement.period_start is None:
+            result.append(statement)
+            continue
+        overlap = [
+            (start, end)
+            for start, end in accepted
+            if statement.period_start < end and start < statement.period_end
+        ]
+        if overlap:
+            start, end = overlap[0]
+            statement.discarded_reason = (
+                f"Overlaps a statement for {start.isoformat()} to {end.isoformat()}"
+            )
+        else:
+            accepted.append((statement.period_start, statement.period_end))
+        result.append(statement)
+
+    for statement in statements:
+        if statement.source != "web":
+            continue
+        statement.transactions = [
+            txn
+            for txn in statement.transactions
+            if not any(start <= txn.txn_date <= end for start, end in accepted)
+        ]
+        result.append(statement)
+    return result
+
+
+def _build_web_transactions(reads: list[tuple[int, dict[str, Any]]]) -> ParsedStatement:
+    # Online-banking pages carry their own year in each date, so no period is needed.
+    web = ParsedStatement(source="web")
+    for page_no, data in reads:
+        if data.get("page_type") != "web_page":
+            continue
+        web.pages.append(page_no)
+        for row in data.get("transactions") or []:
+            txn = _vision_transaction(row, page_no)
+            if txn is None:
+                continue
+            month, day, year = parse_month_day(txn.printed_date)
+            if year is None:
+                continue
+            txn.txn_date = date(year, month, day)
+            web.transactions.append(txn)
+    return web
 
 
 def _build_vision_statements(

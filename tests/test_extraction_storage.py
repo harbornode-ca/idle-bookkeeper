@@ -146,3 +146,65 @@ def test_ocr_tokens_are_stored_per_page_and_per_statement(setup):
         (statement_id,),
     ).fetchall()
     assert [(row["page_no"], row["tokens"]) for row in stored] == [(1, 1200), (2, 800)]
+
+
+def test_discarded_statement_is_recorded_but_not_counted(setup):
+    from ibk.services.extraction.models import ParsedStatement
+    from datetime import date
+
+    conn, database, upload_dir, client_id = setup
+    account_id = add_account(conn, client_id, "Credit")
+    statement_id = service.save_upload(
+        conn, upload_dir, 50, client_id, account_id, "x.pdf", io.BytesIO(b"%PDF-1.4 x")
+    )
+    overlapping = ParsedStatement(
+        source="text",
+        period_start=date(2025, 9, 1),
+        period_end=date(2025, 9, 30),
+        discarded_reason="Overlaps a statement for 2025-08-29 to 2025-09-29",
+    )
+
+    status = service.store_extraction(conn, statement_id, ExtractionResult(statements=[overlapping]))
+
+    assert status == service.STATUS_NEEDS_REVIEW
+    row = conn.execute(
+        "SELECT discarded, reconcile_message FROM statement_periods WHERE statement_id = ?",
+        (statement_id,),
+    ).fetchone()
+    assert row["discarded"] == 1
+    assert row["reconcile_message"].startswith("Discarded: Overlaps")
+
+
+def test_online_transactions_are_stored_and_do_not_affect_status(setup):
+    from ibk.services.extraction.models import ParsedStatement, ParsedTransaction
+    from datetime import date
+
+    conn, database, upload_dir, client_id = setup
+    account_id = add_account(conn, client_id, "Credit")
+    statement_id = service.save_upload(
+        conn, upload_dir, 50, client_id, account_id, "x.pdf", io.BytesIO(b"%PDF-1.4 x")
+    )
+    reconciled = ParsedStatement(
+        source="text",
+        period_start=date(2025, 8, 29),
+        period_end=date(2025, 9, 29),
+        opening_cents=10000,
+        closing_cents=10000,
+        debit_count=0,
+        debit_total_cents=0,
+        credit_count=0,
+        credit_total_cents=0,
+    )
+    online = ParsedStatement(source="web")
+    online.transactions = [
+        ParsedTransaction(printed_date="Oct 02, 2025", description="IH221", direction="credit",
+                          amount_cents=1000000, txn_date=date(2025, 10, 2))
+    ]
+
+    status = service.store_extraction(
+        conn, statement_id, ExtractionResult(statements=[reconciled, online])
+    )
+
+    assert status == service.STATUS_EXTRACTED
+    rows = service.list_transactions(conn, client_id, statement_id)
+    assert [r["description"] for r in rows] == ["IH221"]

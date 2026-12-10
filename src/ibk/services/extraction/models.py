@@ -30,6 +30,7 @@ class ParsedStatement:
     credit_count: int | None = None
     credit_total_cents: int | None = None
     transactions: list[ParsedTransaction] = field(default_factory=list)
+    discarded_reason: str = ""
 
 
 @dataclass(frozen=True)

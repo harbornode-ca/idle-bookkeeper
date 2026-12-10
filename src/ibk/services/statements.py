@@ -11,8 +11,8 @@ from pathlib import Path
 from typing import BinaryIO
 
 from ibk.services.clients import NotFoundError, ValidationError, get_client
-from ibk.services.extraction.models import ExtractionResult
-from ibk.services.extraction.reconcile import describe, is_reconciled, reconcile
+from ibk.services.extraction.models import ExtractionResult, ParsedStatement
+from ibk.services.extraction.reconcile import Check, describe, is_reconciled, reconcile
 
 Extractor = Callable[[Path, str], ExtractionResult]
 
@@ -239,14 +239,6 @@ def process_statement(
 
 def store_extraction(conn: sqlite3.Connection, statement_id: int, result: ExtractionResult) -> str:
     account_type = _account_type(conn, statement_id)
-    checks_by_statement = [(parsed, reconcile(parsed, account_type)) for parsed in result.statements]
-    all_ok = bool(checks_by_statement) and all(is_reconciled(checks) for _, checks in checks_by_statement)
-    status = STATUS_EXTRACTED if all_ok else STATUS_NEEDS_REVIEW
-    message = None
-    if not checks_by_statement:
-        message = "No statement transactions were found in this file."
-    elif not all_ok:
-        message = "; ".join(describe(checks) for _, checks in checks_by_statement if not is_reconciled(checks))
 
     with conn:
         conn.execute("DELETE FROM transactions WHERE statement_id = ?", (statement_id,))
@@ -258,53 +250,92 @@ def store_extraction(conn: sqlite3.Connection, statement_id: int, result: Extrac
                 "VALUES (?, ?, ?, ?, ?, ?)",
                 (statement_id, page.page_no, page.source, page.page_type, page.raw, page.tokens),
             )
-        for position, (parsed, checks) in enumerate(checks_by_statement, start=1):
-            cursor = conn.execute(
-                "INSERT INTO statement_periods (statement_id, position, period_start, period_end, "
-                "opening_cents, closing_cents, debit_count, debit_total_cents, credit_count, "
-                "credit_total_cents, source, reconciled, reconcile_message) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    statement_id,
-                    position,
-                    parsed.period_start.isoformat() if parsed.period_start else None,
-                    parsed.period_end.isoformat() if parsed.period_end else None,
-                    parsed.opening_cents,
-                    parsed.closing_cents,
-                    parsed.debit_count,
-                    parsed.debit_total_cents,
-                    parsed.credit_count,
-                    parsed.credit_total_cents,
-                    parsed.source,
-                    int(is_reconciled(checks)),
-                    describe(checks),
-                ),
+
+        considered: list[tuple[ParsedStatement, list[Check]]] = []
+        for position, parsed in enumerate(result.statements, start=1):
+            if parsed.discarded_reason:
+                message = f"Discarded: {parsed.discarded_reason}"
+                reconciled = False
+            elif parsed.source == "web":
+                message = "Online banking page: transactions after the statement periods"
+                reconciled = False
+            else:
+                checks = reconcile(parsed, account_type)
+                considered.append((parsed, checks))
+                message = describe(checks)
+                reconciled = is_reconciled(checks)
+            _insert_period(conn, statement_id, position, parsed, message, reconciled)
+
+        if not considered:
+            status = STATUS_NEEDS_REVIEW
+            error = "No statement transactions were found in this file."
+        elif all(is_reconciled(checks) for _, checks in considered):
+            status = STATUS_EXTRACTED
+            error = None
+        else:
+            status = STATUS_NEEDS_REVIEW
+            error = "; ".join(
+                describe(checks) for _, checks in considered if not is_reconciled(checks)
             )
-            period_id = cursor.lastrowid
-            for txn in parsed.transactions:
-                conn.execute(
-                    "INSERT INTO transactions (period_id, statement_id, txn_date, description, "
-                    "direction, amount_cents, balance_cents, cheque_no, reference, page_no) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (
-                        period_id,
-                        statement_id,
-                        txn.txn_date.isoformat(),
-                        txn.description,
-                        txn.direction,
-                        txn.amount_cents,
-                        txn.balance_cents,
-                        txn.cheque_no,
-                        txn.reference,
-                        txn.page_no,
-                    ),
-                )
+
         conn.execute(
             "UPDATE statements SET status = ?, error = ?, ocr_tokens = ?, "
             "updated_at = datetime('now') WHERE id = ?",
-            (status, message, sum(page.tokens for page in result.pages), statement_id),
+            (status, error, sum(page.tokens for page in result.pages), statement_id),
         )
     return status
+
+
+def _insert_period(
+    conn: sqlite3.Connection,
+    statement_id: int,
+    position: int,
+    parsed: ParsedStatement,
+    message: str,
+    reconciled: bool,
+) -> None:
+    cursor = conn.execute(
+        "INSERT INTO statement_periods (statement_id, position, period_start, period_end, "
+        "opening_cents, closing_cents, debit_count, debit_total_cents, credit_count, "
+        "credit_total_cents, source, reconciled, reconcile_message, discarded) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            statement_id,
+            position,
+            parsed.period_start.isoformat() if parsed.period_start else None,
+            parsed.period_end.isoformat() if parsed.period_end else None,
+            parsed.opening_cents,
+            parsed.closing_cents,
+            parsed.debit_count,
+            parsed.debit_total_cents,
+            parsed.credit_count,
+            parsed.credit_total_cents,
+            parsed.source,
+            int(reconciled),
+            message,
+            int(bool(parsed.discarded_reason)),
+        ),
+    )
+    if parsed.discarded_reason:
+        return
+    for txn in parsed.transactions:
+        conn.execute(
+            "INSERT INTO transactions (period_id, statement_id, txn_date, description, "
+            "direction, amount_cents, balance_cents, cheque_no, reference, page_no) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                cursor.lastrowid,
+                statement_id,
+                txn.txn_date.isoformat(),
+                txn.description,
+                txn.direction,
+                txn.amount_cents,
+                txn.balance_cents,
+                txn.cheque_no,
+                txn.reference,
+                txn.page_no,
+            ),
+        )
 
 
 def list_transactions(conn: sqlite3.Connection, client_id: int, statement_id: int) -> list[sqlite3.Row]:
