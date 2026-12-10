@@ -59,6 +59,7 @@
 {% include "_upload_section.html" %}
 
 <form method="post" action="/clients/{{ client.id }}/{{ 'restore' if client.archived else 'archive' }}" class="archive-client">
+    <input type="hidden" name="origin" value="client">
     <button type="submit" class="secondary outline">{{ 'Activate Client' if client.archived else 'Archive Client' }}</button>
 </form>
 

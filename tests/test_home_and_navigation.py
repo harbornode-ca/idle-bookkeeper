@@ -68,6 +68,29 @@ def test_archive_toggle_archives_and_activates(http):
     assert ">Archive</button>" in http.get("/").text
 
 
+def test_activate_from_client_page_stays_on_client_page(http):
+    add_client(http)
+    http.post("/clients/1/archive", data={"origin": "client"}, follow_redirects=False)
+
+    response = http.post(
+        "/clients/1/restore", data={"origin": "client"}, follow_redirects=False
+    )
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "/clients/1"
+    assert 'name="origin" value="client"' in http.get("/clients/1").text
+
+
+def test_archive_from_client_page_stays_on_client_page(http):
+    add_client(http)
+
+    response = http.post(
+        "/clients/1/archive", data={"origin": "client"}, follow_redirects=False
+    )
+
+    assert response.headers["location"] == "/clients/1"
+
+
 def test_archive_from_archived_view_returns_to_archived_view(http):
     add_client(http)
 

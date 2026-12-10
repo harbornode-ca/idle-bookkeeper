@@ -178,10 +178,11 @@ def rename_client(
 def archive_client(
     client_id: int,
     show_archived: str = Form(""),
+    origin: str = Form(""),
     conn: sqlite3.Connection = Depends(get_db),
 ) -> RedirectResponse:
     service.set_client_archived(conn, client_id, True)
-    return RedirectResponse(_list_url(show_archived), status_code=303)
+    return RedirectResponse(_after_toggle(client_id, show_archived, origin), status_code=303)
 
 
 @router.post("/{client_id}/restore")
@@ -189,16 +190,21 @@ def restore_client(
     request: Request,
     client_id: int,
     show_archived: str = Form(""),
+    origin: str = Form(""),
     conn: sqlite3.Connection = Depends(get_db),
 ) -> Response:
     try:
         service.set_client_archived(conn, client_id, False)
     except ValidationError as exc:
+        if origin == "client":
+            return render_overview(request, conn, client_id, error=str(exc), status=400)
         return render_clients_page(request, conn, show_archived=True, error=str(exc), status=400)
-    return RedirectResponse(_list_url(show_archived), status_code=303)
+    return RedirectResponse(_after_toggle(client_id, show_archived, origin), status_code=303)
 
 
-def _list_url(show_archived: str) -> str:
+def _after_toggle(client_id: int, show_archived: str, origin: str) -> str:
+    if origin == "client":
+        return f"/clients/{client_id}"
     return "/?show_archived=1" if show_archived == "1" else "/"
 
 
