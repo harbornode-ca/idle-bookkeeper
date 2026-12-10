@@ -60,9 +60,11 @@
             - <strong>Type:</strong> {{ account.account_type }}
             - <strong>Currency:</strong> {{ account.currency }}
         </p>
-        <p class="account-line">
-            <strong>Last Digits:</strong> ***{{ account.last4 }}
-            <strong>Status:</strong> {% if account.archived %}Archived{% else %}Active{% endif %}
+        <div class="account-line account-status-line">
+            <span>
+                <strong>Last Digits:</strong> ***{{ account.last4 }}
+                <strong>Status:</strong> {% if account.archived %}Archived{% else %}Active{% endif %}
+            </span>
             <span class="account-buttons">
                 <form method="post" action="/clients/{{ client.id }}/accounts/{{ account.id }}/{{ 'restore' if account.archived else 'archive' }}">
                     <input type="hidden" name="show_archived" value="{{ '1' if show_archived else '' }}">
@@ -70,7 +72,7 @@
                 </form>
                 <button type="button" class="outline" data-open-dialog="edit-account-{{ account.id }}">Edit</button>
             </span>
-        </p>
+        </div>
     </div>
     {% endfor %}
 </div>

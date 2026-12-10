@@ -43,15 +43,31 @@ td.actions form {
     margin: 0.25rem 0;
 }
 
-.account-buttons {
-    float: right;
+.account-status-line {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
 }
 
-.account-buttons form,
-.account-buttons button {
-    display: inline-block;
+.account-buttons {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-left: auto;
+}
+
+.account-buttons form {
+    margin: 0;
+}
+
+.account-buttons form button,
+.account-buttons > button {
     width: auto;
-    margin: 0 0 0 0.5rem;
+    margin: 0;
+    padding-top: 0.4rem;
+    padding-bottom: 0.4rem;
 }
 
 .title-actions {
