@@ -56,10 +56,11 @@
 ## Phases
 
 1. **0.1.0:** core app (clients, vendors, expense accounts, upload, OCR, matching, CSV export)
-2. **0.2.0:** QuickBooks Desktop import (qbXML read queries, IIF fallback). First GitHub remote push at the end of this phase.
-3. **0.3.0:** two-way QuickBooks Desktop sync
-4. **0.4.0:** QuickBooks Online API
-5. **Refinement and 1.0:** feedback-driven changes, then multi-user with login
+2. **0.2.0:** review additions (add vendor/expense from dropdowns, bank refund classification)
+3. **0.3.0:** QuickBooks Desktop import (qbXML read queries, IIF fallback)
+4. **0.4.0:** two-way QuickBooks Desktop sync
+5. **0.5.0:** QuickBooks Online API
+6. **Refinement and 1.0:** feedback-driven changes, then multi-user with login
 
 ## Workflow
 

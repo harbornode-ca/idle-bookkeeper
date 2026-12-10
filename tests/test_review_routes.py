@@ -158,8 +158,8 @@ def test_excluded_rows_have_disabled_selections(http):
     text = http.get("/clients/1/statements/1/review?view=excluded").text
 
     # PAYROLL (txn 2) is excluded: its selects start disabled...
-    assert 'name="vendor_2" class="txn-select" disabled' in text
-    assert 'name="expense_2" class="txn-select" disabled' in text
+    assert 'name="vendor_2" class="txn-select" data-current="" disabled' in text
+    assert 'name="expense_2" class="txn-select" data-current="" disabled' in text
     # ...and the include toggle + JS hook are present to re-enable them.
     assert 'class="include-toggle"' in text
     assert "js/review.js" in text
@@ -188,3 +188,38 @@ def test_include_checkbox_is_on_the_match_line(http):
     match_at = text.index("Match:</strong>")
     include_at = text.index('class="include-toggle"')
     assert match_at < include_at < text.index("</p>", include_at)
+
+
+def test_add_vendor_from_dropdown_assigns_to_row(http):
+    response = http.post(
+        "/clients/1/statements/1/review/add-vendor",
+        data={"txn_id": "1", "view": "all", "name": "Pizza Nova", "default_expense_account_id": ""},
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 303
+    assert response.headers["location"].endswith("#txn-1")
+    text = http.get("/clients/1/statements/1/review").text
+    assert "Pizza Nova" in text
+    assert "Manual" in text
+
+
+def test_add_expense_from_dropdown_assigns_to_row(http):
+    response = http.post(
+        "/clients/1/statements/1/review/add-expense",
+        data={"txn_id": "1", "view": "all", "name": "Meals Out"},
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 303
+    text = http.get("/clients/1/statements/1/review").text
+    assert "Meals Out" in text
+
+
+def test_review_dropdowns_offer_add_options_and_dialogs(http):
+    text = http.get("/clients/1/statements/1/review").text
+
+    assert "__add_vendor__" in text
+    assert "__add_expense__" in text
+    assert 'id="add-vendor-dialog"' in text
+    assert 'id="add-expense-dialog"' in text

@@ -20,6 +20,8 @@ EXPENSE_CONFIDENT = 0.75
 
 _WHITESPACE = re.compile(r"\s+")
 
+REFUND_KEYWORDS = ("REFUND", "RETURN", "REIMBURS", "REVERSAL")
+
 
 def make_matcher(config: Config) -> Matcher:
     embedder = None
@@ -66,14 +68,19 @@ def classify(
     text = normalize_text(description or payee)
     keyword_hit = any(keyword and keyword in text for keyword in keywords)
 
+    refund_hit = any(word in text for word in REFUND_KEYWORDS)
+
     if account_type == "Credit":
         if direction == "credit":
             if keyword_hit:
                 return Classification(True, "payment_keyword")
             return Classification(False, "", "possible refund or payment; verify")
         return Classification(keyword_hit, "payment_keyword" if keyword_hit else "")
-    # Bank accounts: debits are payments out, credits are deposits.
+    # Bank accounts: debits are payments out, credits are deposits,
+    # except vendor refunds, which are negative expenses.
     if direction == "credit":
+        if refund_hit:
+            return Classification(False, "", "possible refund; verify")
         return Classification(True, "deposit")
     return Classification(keyword_hit, "payment_keyword" if keyword_hit else "")
 
@@ -222,12 +229,17 @@ def match_statement(
         expense_id = row["expense_account_id"] if row["expense_source"] == "manual" else None
         expense_source = row["expense_source"] if row["expense_source"] == "manual" else ""
 
+        text = normalize_text(row["description"] or row["payee"])
+        ruled = None
+        if vendor_id is None and not manual_excluded and not manual_included:
+            ruled = _rule_vendor(text, row["payee"], vendors, aliases_by_vendor)
+        if excluded and reason == "deposit" and ruled is not None:
+            excluded, reason = False, ""
+            notes.append("vendor refund; verify")
+
         if not excluded:
-            text = normalize_text(row["description"] or row["payee"])
-            if vendor_id is None:
-                ruled = _rule_vendor(text, row["payee"], vendors, aliases_by_vendor)
-                if ruled is not None:
-                    vendor_id, vendor_source = ruled, "alias"
+            if ruled is not None:
+                vendor_id, vendor_source = ruled, "alias"
             if vendor_id is not None and expense_id is None and expense_source != "manual":
                 default_id = next(
                     (v.default_expense_account_id for v in vendors if v.id == vendor_id), None

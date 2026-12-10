@@ -370,3 +370,41 @@ def test_base_signature_ignores_references_and_store_numbers():
     assert matching.base_signature("AMZN MKTP CA*5X25X7UI0 TORONTO ON") == "AMZN MKTP TORONTO ON"
     assert matching.base_signature("TIM HORTONS #3110 WASAGA BEACH ON") == "TIM HORTONS WASAGA BEACH ON"
     assert matching.base_signature("SQ *JOES PIZZA 1234") == "SQ *JOES PIZZA"
+
+
+def test_bank_refund_keyword_is_included(conn, client_id):
+    account_id = add_account(conn, client_id)
+    statement_id = add_statement(conn, client_id, account_id, [
+        {"description": "WALMART REFUND", "direction": "credit", "amount": 1042},
+        {"description": "PAYROLL DEPOSIT", "direction": "credit", "amount": 500000},
+    ])
+
+    match_statement(conn, statement_id, None)
+
+    txns = get_txns(conn, statement_id)
+    assert txns[0]["excluded"] == 0
+    assert "possible refund" in txns[0]["match_notes"]
+    assert txns[1]["excluded"] == 1
+    assert txns[1]["exclude_reason"] == "deposit"
+
+
+def test_bank_vendor_refund_without_keyword_is_included(conn, client_id):
+    vendors_service.create_vendor(conn, client_id, "Walmart")
+    account_id = add_account(conn, client_id)
+    statement_id = add_statement(conn, client_id, account_id, [
+        {"description": "WALMART.CA MISSISSAUGA ON", "direction": "credit", "amount": 1042},
+    ])
+
+    match_statement(conn, statement_id, None)
+
+    txn = get_txns(conn, statement_id)[0]
+    assert txn["excluded"] == 0
+    assert txn["vendor_source"] == "alias"
+    assert "vendor refund" in txn["match_notes"]
+
+
+def test_classify_refund_keywords():
+    for text in ("STORE REFUND", "RETURNED ITEM", "REIMBURSEMENT", "REVERSAL"):
+        result = classify(account_type="Bank", direction="credit", description=text,
+                          payee="", is_cheque=False, keywords=[])
+        assert not result.excluded, text

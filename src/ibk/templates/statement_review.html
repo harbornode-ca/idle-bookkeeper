@@ -42,18 +42,20 @@
         </p>
         <p class="txn-line">
             <strong>Vendor:</strong>
-            <select form="review-form" name="vendor_{{ txn.id }}" class="txn-select" {% if txn.excluded %}disabled{% endif %}>
+            <select form="review-form" name="vendor_{{ txn.id }}" class="txn-select" data-current="{{ txn.vendor_id or '' }}" {% if txn.excluded %}disabled{% endif %}>
                 <option value="">None</option>
                 {% for vendor in vendors %}
                 <option value="{{ vendor.id }}" {% if vendor.id == txn.vendor_id %}selected{% endif %}>{{ vendor.name }}</option>
                 {% endfor %}
+                <option value="__add_vendor__">+ Add vendor…</option>
             </select>
             <strong>Expense Account:</strong>
-            <select form="review-form" name="expense_{{ txn.id }}" class="txn-select" {% if txn.excluded %}disabled{% endif %}>
+            <select form="review-form" name="expense_{{ txn.id }}" class="txn-select" data-current="{{ txn.expense_account_id or '' }}" {% if txn.excluded %}disabled{% endif %}>
                 <option value="">None</option>
                 {% for expense in expense_accounts %}
                 <option value="{{ expense.id }}" {% if expense.id == txn.expense_account_id %}selected{% endif %}>{{ expense.name }}</option>
                 {% endfor %}
+                <option value="__add_expense__">+ Add expense account…</option>
             </select>
         </p>
         <p class="txn-line txn-match-line">
@@ -144,6 +146,48 @@
         <button type="submit" class="secondary outline">Add keyword</button>
     </form>
 </article>
+<dialog id="add-vendor-dialog">
+    <article>
+        <header><strong>Add vendor</strong></header>
+        <form method="post" action="/clients/{{ client.id }}/statements/{{ statement.id }}/review/add-vendor">
+            <input type="hidden" name="txn_id" value="">
+            <input type="hidden" name="view" value="{{ view }}">
+            <label>Name
+                <input name="name" required maxlength="120" autofocus>
+            </label>
+            <label>Default expense account
+                <select name="default_expense_account_id">
+                    <option value="">None</option>
+                    {% for expense in expense_accounts %}
+                    <option value="{{ expense.id }}">{{ expense.name }}</option>
+                    {% endfor %}
+                </select>
+            </label>
+            <footer class="dialog-actions">
+                <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
+                <button type="submit">Add vendor</button>
+            </footer>
+        </form>
+    </article>
+</dialog>
+
+<dialog id="add-expense-dialog">
+    <article>
+        <header><strong>Add expense account</strong></header>
+        <form method="post" action="/clients/{{ client.id }}/statements/{{ statement.id }}/review/add-expense">
+            <input type="hidden" name="txn_id" value="">
+            <input type="hidden" name="view" value="{{ view }}">
+            <label>Name
+                <input name="name" required maxlength="120" autofocus>
+            </label>
+            <footer class="dialog-actions">
+                <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
+                <button type="submit">Add expense account</button>
+            </footer>
+        </form>
+    </article>
+</dialog>
+
 {% endblock %}
 
 {% block scripts %}

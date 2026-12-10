@@ -12,7 +12,7 @@ from ibk.deps import get_db
 from ibk.routers.clients import render_overview
 from ibk.services import clients as clients_service
 from ibk.services import statements as service
-from ibk.services.clients import ValidationError
+from ibk.services.clients import NotFoundError, ValidationError
 from ibk.templating import templates
 
 logger = logging.getLogger(__name__)
@@ -341,3 +341,103 @@ def download_export(
     record = exports_service.get_export(conn, client_id, export_id)
     path = exports_service.export_path(request.app.state.config.upload_dir, record)
     return FileResponse(path, media_type="text/csv", filename=record.filename)
+
+
+@router.post("/{statement_id}/review/add-vendor")
+def add_vendor_from_review(
+    request: Request,
+    client_id: int,
+    statement_id: int,
+    txn_id: str = Form(""),
+    view: str = Form("all"),
+    name: str = Form(""),
+    default_expense_account_id: str = Form(""),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> Response:
+    from ibk.services import matching as matching_service
+    from ibk.services import vendors as vendors_service
+
+    parsed_txn = _parse_optional_id(txn_id, "transaction")
+    try:
+        vendor_id = vendors_service.create_vendor(
+            conn,
+            client_id,
+            name,
+            _parse_optional_id(default_expense_account_id, "expense account"),
+        )
+        if parsed_txn is not None:
+            _assign_new_entity(
+                request, conn, client_id, statement_id, parsed_txn, vendor_id=vendor_id
+            )
+    except ValidationError as exc:
+        return _render_review(
+            request, conn, client_id, statement_id, view=view, error=str(exc), status=400
+        )
+    return _review_redirect(client_id, statement_id, view, parsed_txn)
+
+
+@router.post("/{statement_id}/review/add-expense")
+def add_expense_from_review(
+    request: Request,
+    client_id: int,
+    statement_id: int,
+    txn_id: str = Form(""),
+    view: str = Form("all"),
+    name: str = Form(""),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> Response:
+    parsed_txn = _parse_optional_id(txn_id, "transaction")
+    try:
+        expense_id = clients_service.create_expense_account(conn, client_id, name)
+        if parsed_txn is not None:
+            _assign_new_entity(
+                request, conn, client_id, statement_id, parsed_txn, expense_id=expense_id
+            )
+    except ValidationError as exc:
+        return _render_review(
+            request, conn, client_id, statement_id, view=view, error=str(exc), status=400
+        )
+    return _review_redirect(client_id, statement_id, view, parsed_txn)
+
+
+def _assign_new_entity(
+    request: Request,
+    conn: sqlite3.Connection,
+    client_id: int,
+    statement_id: int,
+    transaction_id: int,
+    vendor_id: int | None = None,
+    expense_id: int | None = None,
+) -> None:
+    from ibk.services import matching as matching_service
+
+    current = conn.execute(
+        "SELECT vendor_id, expense_account_id FROM transactions "
+        "WHERE id = ? AND statement_id = ?",
+        (transaction_id, statement_id),
+    ).fetchone()
+    if current is None:
+        raise NotFoundError("Transaction not found.")
+    matching_service.assign_transaction(
+        conn,
+        client_id,
+        statement_id,
+        transaction_id,
+        vendor_id if vendor_id is not None else current["vendor_id"],
+        expense_id if expense_id is not None else current["expense_account_id"],
+        True,
+    )
+    try:
+        request.app.state.matcher(conn, statement_id)
+    except Exception:
+        logger.exception("Auto-rematch failed for statement %s", statement_id)
+
+
+def _review_redirect(
+    client_id: int, statement_id: int, view: str, transaction_id: int | None
+) -> RedirectResponse:
+    anchor = f"#txn-{transaction_id}" if transaction_id is not None else "#review-table"
+    return RedirectResponse(
+        f"/clients/{client_id}/statements/{statement_id}/review?view={view}{anchor}",
+        status_code=303,
+    )
