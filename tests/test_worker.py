@@ -2,6 +2,8 @@ import io
 
 import pytest
 
+from helpers import stub_extractor
+
 from ibk.db import connect, migrate
 from ibk.services import clients as clients_service
 from ibk.services import statements as service
@@ -33,7 +35,7 @@ def job_status(conn, statement_id):
 def test_run_once_returns_false_when_queue_is_empty(setup):
     _, database, upload_dir, _, _ = setup
 
-    assert JobWorker(database, upload_dir).run_once() is False
+    assert JobWorker(database, upload_dir, stub_extractor).run_once() is False
 
 
 def test_run_once_processes_a_queued_statement(setup):
@@ -42,9 +44,9 @@ def test_run_once_processes_a_queued_statement(setup):
         conn, upload_dir, 50, client_id, account_id, "jan.pdf", io.BytesIO(PDF)
     )
 
-    assert JobWorker(database, upload_dir).run_once() is True
+    assert JobWorker(database, upload_dir, stub_extractor).run_once() is True
 
-    assert service.get_statement(conn, client_id, statement_id).status == service.STATUS_READY
+    assert service.get_statement(conn, client_id, statement_id).status == service.STATUS_EXTRACTED
     job = job_status(conn, statement_id)
     assert (job["status"], job["attempts"]) == ("done", 1)
 
@@ -56,7 +58,7 @@ def test_failed_job_marks_statement_failed_and_can_be_retried(setup):
     )
     next(upload_dir.rglob("*.pdf")).unlink()
 
-    JobWorker(database, upload_dir).run_once()
+    JobWorker(database, upload_dir, stub_extractor).run_once()
 
     statement = service.get_statement(conn, client_id, statement_id)
     assert statement.status == service.STATUS_FAILED
@@ -64,7 +66,7 @@ def test_failed_job_marks_statement_failed_and_can_be_retried(setup):
     assert job_status(conn, statement_id)["status"] == "failed"
 
     service.retry_statement(conn, client_id, statement_id)
-    assert JobWorker(database, upload_dir).run_once() is True
+    assert JobWorker(database, upload_dir, stub_extractor).run_once() is True
     job = job_status(conn, statement_id)
     assert job["status"] == "failed"
     assert job["attempts"] == 1
@@ -92,8 +94,8 @@ def test_jobs_run_in_order(setup):
         conn, upload_dir, 50, client_id, account_id, "b.pdf", io.BytesIO(PDF + b"2")
     )
 
-    worker = JobWorker(database, upload_dir)
+    worker = JobWorker(database, upload_dir, stub_extractor)
     worker.run_once()
 
-    assert service.get_statement(conn, client_id, first).status == service.STATUS_READY
+    assert service.get_statement(conn, client_id, first).status == service.STATUS_EXTRACTED
     assert service.get_statement(conn, client_id, second).status == service.STATUS_UPLOADED

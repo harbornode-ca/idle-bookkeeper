@@ -5,11 +5,16 @@ import os
 import re
 import sqlite3
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
 
 from ibk.services.clients import NotFoundError, ValidationError, get_client
+from ibk.services.extraction.models import ExtractionResult
+from ibk.services.extraction.reconcile import describe, is_reconciled, reconcile
+
+Extractor = Callable[[Path, str], ExtractionResult]
 
 CHUNK_SIZE = 1024 * 1024
 MAX_NAME_LENGTH = 200
@@ -17,14 +22,16 @@ JOB_PROCESS_STATEMENT = "process_statement"
 
 STATUS_UPLOADED = "uploaded"
 STATUS_PROCESSING = "processing"
-STATUS_READY = "ready_for_extraction"
+STATUS_EXTRACTED = "extracted"
+STATUS_NEEDS_REVIEW = "needs_review"
 STATUS_FAILED = "failed"
 STATUS_EXPORTED = "exported"
 
 STATUS_LABELS: dict[str, str] = {
     STATUS_UPLOADED: "Uploaded, queued",
     STATUS_PROCESSING: "Processing",
-    STATUS_READY: "Ready for extraction",
+    STATUS_EXTRACTED: "Extracted",
+    STATUS_NEEDS_REVIEW: "Needs review",
     STATUS_FAILED: "Failed",
     STATUS_EXPORTED: "Exported",
 }
@@ -206,9 +213,16 @@ def retry_statement(conn: sqlite3.Connection, client_id: int, statement_id: int)
         )
 
 
-def process_statement(conn: sqlite3.Connection, upload_dir: Path, statement_id: int) -> None:
+def process_statement(
+    conn: sqlite3.Connection,
+    upload_dir: Path,
+    statement_id: int,
+    extractor: Extractor,
+) -> None:
     row = conn.execute(
-        "SELECT stored_path, sha256 FROM statements WHERE id = ?", (statement_id,)
+        "SELECT s.stored_path, s.sha256, a.account_type FROM statements s "
+        "JOIN accounts a ON a.id = s.account_id WHERE s.id = ?",
+        (statement_id,),
     ).fetchone()
     if row is None:
         raise NotFoundError("Statement not found.")
@@ -219,7 +233,95 @@ def process_statement(conn: sqlite3.Connection, upload_dir: Path, statement_id: 
     if not path.is_file() or _sha256_of(path) != row["sha256"]:
         raise RuntimeError("The stored file is missing or has changed.")
 
-    _set_status(conn, statement_id, STATUS_READY)
+    result = extractor(path, row["account_type"])
+    store_extraction(conn, statement_id, result)
+
+
+def store_extraction(conn: sqlite3.Connection, statement_id: int, result: ExtractionResult) -> str:
+    account_type = _account_type(conn, statement_id)
+    checks_by_statement = [(parsed, reconcile(parsed, account_type)) for parsed in result.statements]
+    all_ok = bool(checks_by_statement) and all(is_reconciled(checks) for _, checks in checks_by_statement)
+    status = STATUS_EXTRACTED if all_ok else STATUS_NEEDS_REVIEW
+    message = None
+    if not checks_by_statement:
+        message = "No statement transactions were found in this file."
+    elif not all_ok:
+        message = "; ".join(describe(checks) for _, checks in checks_by_statement if not is_reconciled(checks))
+
+    with conn:
+        conn.execute("DELETE FROM transactions WHERE statement_id = ?", (statement_id,))
+        conn.execute("DELETE FROM statement_periods WHERE statement_id = ?", (statement_id,))
+        conn.execute("DELETE FROM extraction_pages WHERE statement_id = ?", (statement_id,))
+        for page in result.pages:
+            conn.execute(
+                "INSERT INTO extraction_pages (statement_id, page_no, source, page_type, raw, tokens) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (statement_id, page.page_no, page.source, page.page_type, page.raw, page.tokens),
+            )
+        for position, (parsed, checks) in enumerate(checks_by_statement, start=1):
+            cursor = conn.execute(
+                "INSERT INTO statement_periods (statement_id, position, period_start, period_end, "
+                "opening_cents, closing_cents, debit_count, debit_total_cents, credit_count, "
+                "credit_total_cents, source, reconciled, reconcile_message) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    statement_id,
+                    position,
+                    parsed.period_start.isoformat() if parsed.period_start else None,
+                    parsed.period_end.isoformat() if parsed.period_end else None,
+                    parsed.opening_cents,
+                    parsed.closing_cents,
+                    parsed.debit_count,
+                    parsed.debit_total_cents,
+                    parsed.credit_count,
+                    parsed.credit_total_cents,
+                    parsed.source,
+                    int(is_reconciled(checks)),
+                    describe(checks),
+                ),
+            )
+            period_id = cursor.lastrowid
+            for txn in parsed.transactions:
+                conn.execute(
+                    "INSERT INTO transactions (period_id, statement_id, txn_date, description, "
+                    "direction, amount_cents, balance_cents, cheque_no, reference, page_no) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        period_id,
+                        statement_id,
+                        txn.txn_date.isoformat(),
+                        txn.description,
+                        txn.direction,
+                        txn.amount_cents,
+                        txn.balance_cents,
+                        txn.cheque_no,
+                        txn.reference,
+                        txn.page_no,
+                    ),
+                )
+        conn.execute(
+            "UPDATE statements SET status = ?, error = ?, ocr_tokens = ?, "
+            "updated_at = datetime('now') WHERE id = ?",
+            (status, message, sum(page.tokens for page in result.pages), statement_id),
+        )
+    return status
+
+
+def list_transactions(conn: sqlite3.Connection, client_id: int, statement_id: int) -> list[sqlite3.Row]:
+    get_statement(conn, client_id, statement_id)
+    return conn.execute(
+        "SELECT txn_date, description, direction, amount_cents, balance_cents, cheque_no, "
+        "reference, page_no FROM transactions WHERE statement_id = ? ORDER BY txn_date, id",
+        (statement_id,),
+    ).fetchall()
+
+
+def _account_type(conn: sqlite3.Connection, statement_id: int) -> str:
+    row = conn.execute(
+        "SELECT a.account_type FROM statements s JOIN accounts a ON a.id = s.account_id WHERE s.id = ?",
+        (statement_id,),
+    ).fetchone()
+    return row["account_type"]
 
 
 def mark_statement_failed(conn: sqlite3.Connection, statement_id: int, message: str) -> None:

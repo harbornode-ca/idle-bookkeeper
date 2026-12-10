@@ -17,11 +17,18 @@ from ibk.deps import get_db
 from ibk.routers import clients, statements, vendors
 from ibk.routers.clients import render_clients_page
 from ibk.services.clients import NotFoundError
+from ibk.services.extraction.pipeline import Extractor, make_extractor
 from ibk.templating import PACKAGE_DIR, templates
 from ibk.worker import JobWorker, recover_jobs
 
 
-def create_app(config: Config, *, start_worker: bool = True) -> FastAPI:
+def create_app(
+    config: Config,
+    *,
+    start_worker: bool = True,
+    extractor: Extractor | None = None,
+) -> FastAPI:
+    active_extractor = extractor or make_extractor(config)
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         config.database_dir.mkdir(parents=True, exist_ok=True)
@@ -33,7 +40,7 @@ def create_app(config: Config, *, start_worker: bool = True) -> FastAPI:
         finally:
             connection.close()
 
-        worker = JobWorker(config.database_path, config.upload_dir)
+        worker = JobWorker(config.database_path, config.upload_dir, active_extractor)
         app.state.worker = worker
         if start_worker:
             worker.start()

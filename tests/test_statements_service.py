@@ -2,6 +2,7 @@ import io
 
 import pytest
 
+from helpers import stub_extractor
 from ibk.db import connect, migrate
 from ibk.services import clients as clients_service
 from ibk.services import statements as service
@@ -153,13 +154,13 @@ def test_listing_is_scoped_to_client(conn, upload_dir, client_and_account):
         service.get_statement(conn, other, 1)
 
 
-def test_process_statement_marks_ready_when_file_is_intact(conn, upload_dir, client_and_account):
+def test_process_statement_marks_extracted_when_file_is_intact(conn, upload_dir, client_and_account):
     client_id, account_id = client_and_account
     statement_id = upload(conn, upload_dir, client_id, account_id, "jan.pdf", PDF)
 
-    service.process_statement(conn, upload_dir, statement_id)
+    service.process_statement(conn, upload_dir, statement_id, stub_extractor)
 
-    assert service.get_statement(conn, client_id, statement_id).status == service.STATUS_READY
+    assert service.get_statement(conn, client_id, statement_id).status == service.STATUS_EXTRACTED
 
 
 def test_process_statement_fails_when_file_changed(conn, upload_dir, client_and_account):
@@ -169,7 +170,7 @@ def test_process_statement_fails_when_file_changed(conn, upload_dir, client_and_
     stored.write_bytes(b"%PDF-tampered")
 
     with pytest.raises(RuntimeError, match="missing or has changed"):
-        service.process_statement(conn, upload_dir, statement_id)
+        service.process_statement(conn, upload_dir, statement_id, stub_extractor)
 
 
 def test_retry_only_allowed_for_failed_statements(conn, upload_dir, client_and_account):

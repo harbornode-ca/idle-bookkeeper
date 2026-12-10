@@ -52,11 +52,15 @@ def render_overview(
     client = service.get_client(conn, client_id)
     statements = statements_service.list_statements(conn, client_id)
     counts = {
-        "ready": sum(1 for s in statements if s.status == statements_service.STATUS_READY),
+        "ready": sum(1 for s in statements if s.status == statements_service.STATUS_EXTRACTED),
         "processing": sum(
             1 for s in statements if s.status in statements_service.ACTIVE_STATUSES
         ),
-        "failed": sum(1 for s in statements if s.status == statements_service.STATUS_FAILED),
+        "failed": sum(
+            1
+            for s in statements
+            if s.status in (statements_service.STATUS_FAILED, statements_service.STATUS_NEEDS_REVIEW)
+        ),
         "complete": sum(1 for s in statements if s.status == statements_service.STATUS_EXPORTED),
     }
     return templates.TemplateResponse(

@@ -10,9 +10,9 @@ PDF = b"%PDF-1.4\n%navigation test\n"
 
 
 @pytest.fixture
-def http(tmp_path):
+def http(tmp_path, extractor):
     config = Config(database_dir=tmp_path / "db", upload_dir=tmp_path / "uploads")
-    with TestClient(create_app(config, start_worker=False)) as test_client:
+    with TestClient(create_app(config, start_worker=False, extractor=extractor)) as test_client:
         yield test_client
 
 

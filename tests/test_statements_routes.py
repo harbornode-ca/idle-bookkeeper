@@ -11,9 +11,9 @@ PNG = b"\x89PNG\r\n\x1a\nroute"
 
 
 @pytest.fixture
-def http(tmp_path):
+def http(tmp_path, extractor):
     config = Config(database_dir=tmp_path / "db", upload_dir=tmp_path / "uploads")
-    with TestClient(create_app(config, start_worker=False)) as test_client:
+    with TestClient(create_app(config, start_worker=False, extractor=extractor)) as test_client:
         test_client.post("/clients", data={"name": "Acme Ltd", "date_input_format": "auto"})
         test_client.post(
             "/clients/1/accounts",
@@ -61,7 +61,7 @@ def test_multiple_files_are_uploaded_in_one_request(http):
     assert response.status_code == 200
     assert "jan.pdf" in response.text and "cheque.png" in response.text
     assert response.text.count("Uploaded and queued.") == 2
-    assert "Ready for extraction" not in response.text
+    assert "Extracted" not in response.text
 
 
 def test_mixed_batch_reports_each_file(http):
@@ -125,7 +125,7 @@ def test_status_table_stops_polling_when_nothing_is_active(http):
     response = http.get("/clients/1/statements/table")
 
     assert "hx-trigger" not in response.text
-    assert "Ready for extraction" in response.text
+    assert "Extracted" in response.text
 
 
 def test_retry_requeues_failed_statement(http):

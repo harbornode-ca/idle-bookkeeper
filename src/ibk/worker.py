@@ -3,19 +3,28 @@ from __future__ import annotations
 import logging
 import sqlite3
 import threading
-from collections.abc import Callable
 from pathlib import Path
 
 from ibk.db import connect
 from ibk.services import statements
+from ibk.services.extraction.pipeline import Extractor
 
 logger = logging.getLogger(__name__)
 
-Handler = Callable[[sqlite3.Connection, Path, int], None]
 
-HANDLERS: dict[str, Handler] = {
-    statements.JOB_PROCESS_STATEMENT: statements.process_statement,
+def _run_process(conn: sqlite3.Connection, ctx: "WorkerContext", statement_id: int) -> None:
+    statements.process_statement(conn, ctx.upload_dir, statement_id, ctx.extractor)
+
+
+HANDLERS = {
+    statements.JOB_PROCESS_STATEMENT: _run_process,
 }
+
+
+class WorkerContext:
+    def __init__(self, upload_dir: Path, extractor: Extractor) -> None:
+        self.upload_dir = upload_dir
+        self.extractor = extractor
 
 
 def recover_jobs(conn: sqlite3.Connection) -> None:
@@ -30,9 +39,15 @@ def recover_jobs(conn: sqlite3.Connection) -> None:
 
 
 class JobWorker:
-    def __init__(self, database_path: Path, upload_dir: Path, interval: float = 1.0) -> None:
+    def __init__(
+        self,
+        database_path: Path,
+        upload_dir: Path,
+        extractor: Extractor,
+        interval: float = 1.0,
+    ) -> None:
         self.database_path = database_path
-        self.upload_dir = upload_dir
+        self.context = WorkerContext(upload_dir, extractor)
         self.interval = interval
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -61,7 +76,7 @@ class JobWorker:
             try:
                 if handler is None:
                     raise RuntimeError(f"Unknown job kind: {kind}")
-                handler(conn, self.upload_dir, statement_id)
+                handler(conn, self.context, statement_id)
             except Exception as exc:
                 logger.exception("Job %s failed for statement %s", job_id, statement_id)
                 _finish_job(conn, job_id, "failed", str(exc))
