@@ -1,0 +1,12 @@
+services:
+  ibk:
+    image: ghcr.io/harbornode-ca/idle-bookkeeper:v0.2.1
+    ports:
+      - "127.0.0.1:8888:8888"
+    volumes:
+      - ./config.toml:/config/config.toml:ro
+      - ibk-data:/data
+    restart: unless-stopped
+
+volumes:
+  ibk-data:

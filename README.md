@@ -78,15 +78,9 @@ uv run pytest
 
 ## Docker
 
-Build locally:
+Run with Docker Compose, using the image published to GitHub Container Registry (`ghcr.io/harbornode-ca/idle-bookkeeper`). The `compose.yaml` file in the repo root pins the image tag (`v0.2.1`); bump that tag when you move to a newer release.
 
-```bash
-docker build -t ibk:0.1.0 .
-```
-
-The image is also published to GitHub Container Registry by GitHub Actions when a `v*.*.*` or `rc-*` tag is pushed (`ghcr.io/<github-owner>/idle-bookkeeper`).
-
-Run it with a config file and a data volume. Inside Docker, set `host = "0.0.0.0"` so the published port can reach the app, and point the database and uploads at `/data`:
+Inside Docker, set `host = "0.0.0.0"` so the published port can reach the app, and point the database and uploads at `/data`:
 
 ```toml
 [general]
@@ -97,11 +91,20 @@ port = 8888
 ```
 
 ```bash
-docker run -d --name ibk \
-  -p 8888:8888 \
-  -v ./config.toml:/config/config.toml:ro \
-  -v ibk-data:/data \
-  ibk:0.1.0
+docker compose up -d
 ```
 
-Then open `http://127.0.0.1:8888`. Without Docker, run `uv run ibk --config ./config.toml` and bind to `127.0.0.1` as in `config.example.toml`.
+Compose mounts `./config.toml` read-only at `/config/config.toml` and keeps the database and uploads in the named volume `ibk-data`. Then open `http://127.0.0.1:8888` (bound to `127.0.0.1` on the host). Stop it with `docker compose down`.
+
+The image is published by GitHub Actions when a `v*.*.*` or `rc-*` tag is pushed, so a new release needs a tag push to appear on GHCR. To build and run locally instead:
+
+```bash
+docker build -t ibk:0.2.1 .
+docker run -d --name ibk \
+  -p 127.0.0.1:8888:8888 \
+  -v ./config.toml:/config/config.toml:ro \
+  -v ibk-data:/data \
+  ibk:0.2.1
+```
+
+Without Docker, run `uv run ibk --config ./config.toml` and bind to `127.0.0.1` as in `config.example.toml`.
