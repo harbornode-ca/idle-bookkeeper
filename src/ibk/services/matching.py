@@ -26,6 +26,8 @@ CUSTOMER_GUESS_FLOOR = 0.65
 CUSTOMER_CONFIDENT = 0.82
 PAYMENT_METHOD_GUESS_FLOOR = 0.65
 PAYMENT_METHOD_CONFIDENT = 0.75
+TYPE_GUESS_FLOOR = 0.65
+TYPE_CONFIDENT = 0.82
 HISTORY_REFERENCE_LIMIT = 10
 
 TXN_TYPES = ("expense", "deposit", "receivable", "payment")
@@ -69,6 +71,7 @@ def base_signature(description: str, payee: str = "") -> str:
 class Classification:
     txn_type: str
     note: str = ""
+    source: str = "default"
 
 
 def allowed_txn_types(account_type: str, direction: str) -> tuple[str, ...]:
@@ -92,7 +95,7 @@ def classify(
     receivable_keywords: list[str] | None = None,
 ) -> Classification:
     if is_cheque:
-        return Classification("expense")
+        return Classification("expense", source="cheque")
     text = normalize_text(description or payee)
 
     def hit(words) -> bool:
@@ -102,12 +105,12 @@ def classify(
     if account_type == "Credit":
         if direction == "credit":
             if hit(keywords):
-                return Classification("payment")
+                return Classification("payment", source="keyword")
             if hit(receivable_keywords):
-                return Classification("receivable")
+                return Classification("receivable", source="keyword")
             effective_return = REFUND_KEYWORDS if return_keywords is None else return_keywords
             if hit(effective_return):
-                return Classification("expense", "possible refund; verify")
+                return Classification("expense", "possible refund; verify", source="keyword")
             return Classification("expense", "possible refund or payment; verify")
         return Classification("expense")
 
@@ -115,13 +118,15 @@ def classify(
     # (expenses), or deposits.
     if direction == "credit":
         if hit(receivable_keywords):
-            return Classification("receivable")
+            return Classification("receivable", source="keyword")
         effective_return = REFUND_KEYWORDS if return_keywords is None else return_keywords
         if hit(effective_return):
-            return Classification("expense", "possible refund; verify")
+            return Classification("expense", "possible refund; verify", source="keyword")
         # Deposit keywords identify deposits explicitly; any other bank
         # credit is a deposit too (vendor matches may reclassify it to an
         # expense refund in match_statement).
+        if hit(deposit_keywords):
+            return Classification("deposit", source="keyword")
         return Classification("deposit")
     return Classification("expense")
 
@@ -447,6 +452,7 @@ def match_statement(
         text = normalize_text(row["description"] or row["payee"])
         notes: list[str] = []
         manual_type = row["txn_type_source"] == "manual"
+        txn_type_source = row["txn_type_source"]
         if manual_type:
             txn_type = row["txn_type"]
         else:
@@ -462,6 +468,7 @@ def match_statement(
                 receivable_keywords=receivable_keywords,
             )
             txn_type = result.txn_type
+            txn_type_source = result.source
             if result.note:
                 notes.append(result.note)
 
@@ -518,7 +525,7 @@ def match_statement(
             {
                 "id": row["id"],
                 "txn_type": txn_type,
-                "txn_type_source": row["txn_type_source"],
+                "txn_type_source": txn_type_source,
                 "vendor_id": vendor_id,
                 "vendor_source": vendor_source,
                 "match_score": None,
@@ -545,7 +552,7 @@ def match_statement(
             conn, cache, updates, rows, vendors, aliases_by_vendor, expense_accounts,
             customers, aliases_by_customer,
             lists_service.list_items(conn, client_id, "payment_method"),
-            client_id, statement_id,
+            client_id, statement_id, account_type,
         )
 
     with conn:
@@ -582,7 +589,7 @@ def _history_references(
     expense account / customer / payment method. Manual matchings are
     preferred over all other candidates.
     """
-    buckets: dict[str, dict[int, list[str]]] = {
+    buckets: dict[str, dict] = {
         "vendor_manual": {},
         "vendor_other": {},
         "expense_manual": {},
@@ -591,10 +598,13 @@ def _history_references(
         "customer_other": {},
         "payment_method_manual": {},
         "payment_method_other": {},
+        "type_manual": {},
+        "type_other": {},
     }
     rows = conn.execute(
         "SELECT t.vendor_id, t.vendor_source, t.expense_account_id, t.expense_source, "
         "t.customer_id, t.customer_source, t.payment_method_id, t.payment_method_source, "
+        "t.txn_type, t.txn_type_source, "
         "t.description, t.payee FROM transactions t "
         "JOIN statements s ON s.id = t.statement_id "
         "WHERE s.client_id = ? AND t.statement_id != ? "
@@ -626,6 +636,12 @@ def _history_references(
                 row["payment_method_source"],
                 ("payment_method_manual", "payment_method_other"),
                 payment_method_ids,
+            ),
+            (
+                row["txn_type"],
+                row["txn_type_source"],
+                ("type_manual", "type_other"),
+                set(TXN_TYPES),
             ),
         ):
             if ref_id is None or ref_id not in valid_ids:
@@ -659,7 +675,7 @@ def _best_over_floor(vector, tiers, floor):
 def _embed_pass(
     conn, cache, updates, rows, vendors, aliases_by_vendor, expense_accounts,
     customers, aliases_by_customer, payment_methods,
-    client_id, statement_id,
+    client_id, statement_id, account_type="Bank",
 ) -> None:
     by_id = {row["id"]: row for row in rows}
     vendor_ids = {vendor.id for vendor in vendors}
@@ -764,6 +780,72 @@ def _embed_pass(
                 )
                 if best[1] < confident:
                     update["notes"] = (update["notes"] + "; " if update["notes"] else "") + note
+
+    # Transaction-type guessing for rows no keyword/manual rule claimed:
+    # previous matchings' types first (manual tier wins), then type labels
+    # plus non-manual history. Only types allowed for the row's
+    # account/direction matrix are eligible.
+    def _direct_candidates(pairs):
+        if not pairs:
+            return []
+        vectors = cache.embed_texts([text for _, text in pairs])
+        return [(ref_id, vector) for (ref_id, _), vector in zip(pairs, vectors, strict=True)]
+
+    _type_needed = [
+        u
+        for u in updates
+        if u["txn_type_source"] in ("default", "embedding")
+        and len(allowed_txn_types(account_type, by_id[u["id"]]["direction"])) > 1
+    ]
+    _type_manual_texts = [
+        (TXN_TYPES.index(t), text)
+        for t, texts in history["type_manual"].items()
+        for text in texts
+    ]
+    _type_other_texts = [
+        (TXN_TYPES.index(t), text)
+        for t, texts in history["type_other"].items()
+        for text in texts
+    ] + [(i, TXN_TYPE_LABELS[t]) for i, t in enumerate(TXN_TYPES)]
+    _type_tiers = (
+        [
+            _direct_candidates(_type_manual_texts),
+            _direct_candidates(_type_other_texts),
+        ]
+        if _type_needed
+        else [[], []]
+    )
+    if _type_needed and any(_type_tiers):
+        _texts = {
+            u["id"]: normalize_text(by_id[u["id"]]["description"] or by_id[u["id"]]["payee"])
+            for u in _type_needed
+        }
+        _usable = {tid: text for tid, text in _texts.items() if text}
+        if _usable:
+            _vectors = cache.embed_texts(list(_usable.values()))
+            _by_text = dict(zip(_usable.values(), _vectors, strict=True))
+            for _update in _type_needed:
+                _text = _texts[_update["id"]]
+                if not _text:
+                    continue
+                _allowed = {
+                    TXN_TYPES.index(t)
+                    for t in allowed_txn_types(account_type, by_id[_update["id"]]["direction"])
+                }
+                _chosen = None
+                for _tier in _type_tiers:
+                    _filtered = [c for c in _tier if c[0] in _allowed]
+                    _best = best_match(_by_text[_text], _filtered)
+                    if _best is not None and _best[1] >= TYPE_GUESS_FLOOR:
+                        _chosen = _best
+                        break
+                if _chosen is not None:
+                    _update["txn_type"] = TXN_TYPES[_chosen[0]]
+                    _update["txn_type_source"] = "embedding"
+                    if _chosen[1] < TYPE_CONFIDENT:
+                        _update["notes"] = (
+                            _update["notes"] + "; " if _update["notes"] else ""
+                        ) + "transaction type guessed; verify"
 
     _apply(
         [u for u in updates if u["txn_type"] == "expense" and u["vendor_id"] is None

@@ -702,3 +702,88 @@ def test_bulk_assign_fields(conn, client_id):
     assert updated[1]["customer_source"] == "manual"
     # Method keyword assignment still available via matching on rematch.
     assert lists_service is not None
+
+
+def test_classify_sources():
+    payroll = classify(account_type="Bank", direction="credit", description="PAYROLL",
+                       payee="", is_cheque=False, keywords=[], deposit_keywords=["PAYROLL"])
+    assert payroll.txn_type == "deposit" and payroll.source == "keyword"
+    plain = classify(account_type="Bank", direction="credit", description="SOMETHING",
+                     payee="", is_cheque=False, keywords=[], deposit_keywords=["PAYROLL"])
+    assert plain.txn_type == "deposit" and plain.source == "default"
+
+
+def test_embedding_guesses_type_from_manual_history(conn, client_id):
+    from ibk.services import customers as customers_service
+
+    customer = customers_service.create_customer(conn, client_id, "Acme Customer")
+    account_id = add_account(conn, client_id)
+    first = add_statement(conn, client_id, account_id, [
+        {"description": "HISTORY CUSTOMER PAY", "direction": "credit"},
+    ])
+    first_txn = get_txns(conn, first)[0]
+    matching.assign_transaction(
+        conn, client_id, first, first_txn["id"], None, None,
+        txn_type="receivable", customer_id=customer,
+    )
+    second = add_statement(conn, client_id, account_id, [
+        {"description": "CURRENT CUSTOMER PAY", "direction": "credit"},
+    ])
+    embedder = DictEmbedder([
+        ("CURRENT", [1.0, 0.0, 0.0]),
+        ("HISTORY", [1.0, 0.0, 0.0]),
+        ("RECEIVABLE", [0.0, 1.0, 0.0]),
+        ("DEPOSIT", [0.0, 0.0, 1.0]),
+    ])
+
+    match_statement(conn, second, embedder)
+
+    txn = get_txns(conn, second)[0]
+    assert txn["txn_type"] == "receivable"
+    assert txn["txn_type_source"] == "embedding"
+    assert txn["customer_id"] == customer
+
+
+def test_embedding_guesses_type_from_labels_without_history(conn, client_id):
+    account_id = add_account(conn, client_id)
+    statement_id = add_statement(conn, client_id, account_id, [
+        {"description": "SALARY MONTHLY", "direction": "credit"},
+    ])
+    embedder = DictEmbedder([
+        ("SALARY", [1.0, 0.0, 0.0]),
+        ("RECEIVABLE", [1.0, 0.0, 0.0]),
+        ("DEPOSIT", [0.0, 1.0, 0.0]),
+        ("EXPENSE", [0.0, 0.0, 1.0]),
+    ])
+
+    match_statement(conn, statement_id, embedder)
+
+    txn = get_txns(conn, statement_id)[0]
+    assert txn["txn_type"] == "receivable"
+    assert txn["txn_type_source"] == "embedding"
+
+
+def test_keyword_type_beats_embedding_guess(conn, client_id):
+    account_id = add_account(conn, client_id)
+    first = add_statement(conn, client_id, account_id, [
+        {"description": "HISTORY DEPOSIT THING", "direction": "credit"},
+    ])
+    first_txn = get_txns(conn, first)[0]
+    matching.assign_transaction(
+        conn, client_id, first, first_txn["id"], None, None, txn_type="deposit"
+    )
+    matching.add_receivable_keyword(conn, client_id, "PAYMENT RECEIVED")
+    second = add_statement(conn, client_id, account_id, [
+        {"description": "PAYMENT RECEIVED NOW", "direction": "credit"},
+    ])
+    embedder = DictEmbedder([
+        ("HISTORY", [1.0, 0.0, 0.0]),
+        ("PAYMENT RECEIVED", [1.0, 0.0, 0.0]),
+        ("DEPOSIT", [0.0, 1.0, 0.0]),
+    ])
+
+    match_statement(conn, second, embedder)
+
+    txn = get_txns(conn, second)[0]
+    assert txn["txn_type"] == "receivable"
+    assert txn["txn_type_source"] == "keyword"
