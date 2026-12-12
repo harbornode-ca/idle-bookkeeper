@@ -23,6 +23,7 @@
         </label>
         <button type="submit" class="secondary outline">Save settings</button>
     </form>
+    <p><small>Detected automatically from an imported QuickBooks file when its dates only make sense in one format (a day over 12); otherwise set it here to match your QuickBooks regional date format.</small></p>
 </article>
 
 <article>
@@ -61,7 +62,7 @@
     <form method="post" id="qb-preview-form" action="/clients/{{ client.id }}/quickbooks/imports/{{ preview.batch_id }}/apply">
         <h3>Special accounts</h3>
         <div class="grid">
-            {% for role, label, default_name in [("accounts_receivable", "Accounts Receivable", "Accounts Receivable"), ("undeposited_funds", "Undeposited Funds", "Undeposited Funds"), ("gst_hst_payable", "HST/GST account (ITC)", "GST/HST Payable")] %}
+            {% for role, label, default_name in [("accounts_receivable", "Accounts Receivable", "Accounts Receivable"), ("accounts_payable", "Accounts Payable", "Accounts Payable"), ("undeposited_funds", "Undeposited Funds", "Undeposited Funds"), ("gst_hst_payable", "HST/GST account (ITC)", "GST/HST Payable")] %}
             <label>{{ label }}
                 <select name="special_{{ role }}">
                     <option value="">None</option>
@@ -182,7 +183,8 @@
                     <td>
                         <select name="taxitem_{{ row.index }}">
                             <option value="skip" {% if not row.suggestion_id %}selected{% endif %}>Skip</option>
-                            {% for tax in taxes %}<option value="tax:{{ tax.id }}" {% if row.suggestion_id == tax.id %}selected{% endif %}>{{ tax.name }} ({{ tax.rate_percent }}%)</option>{% endfor %}
+                            {% if row.rate_e4 %}<option value="create_qb">Create {{ row.name }} (QB)</option>{% endif %}
+                            {% for tax in taxes %}{% if tax.rate_e4 == row.rate_e4 %}<option value="tax:{{ tax.id }}" {% if row.suggestion_id == tax.id %}selected{% endif %}>{{ tax.name }} ({{ tax.rate_percent }}%)</option>{% endif %}{% endfor %}
                         </select>
                     </td>
                 </tr>

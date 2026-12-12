@@ -119,6 +119,11 @@ def render_accounts(
             "qb_links": qb_view["links"],
             "qb_options": qb_view["options"],
             "qb_imported": qb_view["imported"],
+            "qb_payment_methods": [
+                e["name"] for e in qb.imported_entities(
+                    conn, request.app.state.config.upload_dir, client_id, "payment_method"
+                )
+            ],
             "add_form": form or {
                 "name": "",
                 "account_type": "Bank",
@@ -388,14 +393,25 @@ def update_account(
     last4: str = Form(""),
     date_input_format: str = Form("auto"),
     qb_name: str = Form(""),
+    qb_payment_method: str = Form(""),
     show_archived: str = Form(""),
     conn: sqlite3.Connection = Depends(get_db),
 ) -> Response:
     upload_dir = request.app.state.config.upload_dir
     try:
         qb.check_entity_link(conn, upload_dir, client_id, "account", account_id, qb_name)
+        pay_method = qb_payment_method.strip()
+        if pay_method:
+            imported = {
+                e["name"].lower(): e["name"]
+                for e in qb.imported_entities(conn, upload_dir, client_id, "payment_method")
+            }
+            if pay_method.lower() not in imported:
+                raise ValidationError("Choose a QuickBooks payment method from the imported lists.")
+            pay_method = imported[pay_method.lower()]
         service.update_account(
-            conn, client_id, account_id, name, account_type, currency, last4, date_input_format
+            conn, client_id, account_id, name, account_type, currency, last4, date_input_format,
+            qb_payment_method=pay_method,
         )
         qb.set_entity_link(conn, upload_dir, client_id, "account", account_id, qb_name)
     except ValidationError as exc:

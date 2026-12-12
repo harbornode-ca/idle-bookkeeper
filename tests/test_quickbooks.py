@@ -90,6 +90,7 @@ def _setup_links(conn, client_id, account_id, vendor_id, expense_id, customer_id
     qb.upsert_link(conn, client_id, "special", None, "GST/HST Payable", role="gst_hst_payable")
     qb.upsert_link(conn, client_id, "special", None, "Undeposited Funds", role="undeposited_funds")
     qb.upsert_link(conn, client_id, "special", None, "Accounts Receivable", role="accounts_receivable")
+    qb.upsert_link(conn, client_id, "special", None, "Accounts Payable", role="accounts_payable")
     qb.upsert_link(conn, client_id, "special", None, "Receiver General", role="tax_vendor")
     if hst_tax_id is not None:
         qb.upsert_link(conn, client_id, "tax_item", hst_tax_id, "GST On Purchase 5%", "101", "COMPTAX", "5.0%", "purchase")
@@ -153,25 +154,33 @@ def test_export_generation_blocks_and_balance(conn, client_id, tmp_path):
     with pytest.raises(ValidationError, match="Missing QuickBooks links"):
         qb.create_qb_export(conn, tmp_path, client_id, statement_id)
 
+    conn.execute("UPDATE accounts SET qb_payment_method = 'Cheque' WHERE id = ?", (account_id,))
+    conn.commit()
     _setup_links(conn, client_id, account_id, vendor, office, customer, method, hst_id)
     record, warnings = qb.create_qb_export(conn, tmp_path, client_id, statement_id)
 
     data = qb.qb_export_path(tmp_path, record).read_bytes()
     assert b"TAXCODE" not in data
     doc = parse_iif(data)
-    assert len(doc.transactions) == 2
+    assert len(doc.transactions) == 3
     by_type = {b["trns"]["TRNSTYPE"]: b for b in doc.transactions}
-    assert set(by_type) == {"CHECK", "PAYMENT"}
-    check = by_type["CHECK"]
-    assert check["trns"]["ACCNT"] == "Chequing" and check["trns"]["AMOUNT"] == "-105.00"
-    assert check["trns"]["DOCNUM"] == "1042"
-    split_amounts = [float(s["AMOUNT"]) for s in check["splits"]]
-    assert abs(sum(split_amounts) + float(check["trns"]["AMOUNT"])) < 0.001
-    by_account = {s["ACCNT"]: float(s["AMOUNT"]) for s in check["splits"]}
+    assert set(by_type) == {"BILL", "BILLPMT", "PAYMENT"}
+    bill = by_type["BILL"]
+    assert bill["trns"]["ACCNT"] == "Accounts Payable" and bill["trns"]["AMOUNT"] == "-105.00"
+    assert bill["trns"]["DOCNUM"] == "1042"
+    split_amounts = [float(s["AMOUNT"]) for s in bill["splits"]]
+    assert abs(sum(split_amounts) + float(bill["trns"]["AMOUNT"])) < 0.001
+    by_account = {s["ACCNT"]: float(s["AMOUNT"]) for s in bill["splits"]}
     assert by_account == {"Office Supplies New": 100.00, "GST/HST Payable": 5.00}
-    tax_split = next(s for s in check["splits"] if s.get("INVITEM"))
+    tax_split = next(s for s in bill["splits"] if s.get("INVITEM"))
     assert tax_split["INVITEM"] == "GST On Purchase 5%"
     assert tax_split["NAME"] == "Receiver General"
+    billpmt = by_type["BILLPMT"]
+    assert billpmt["trns"]["ACCNT"] == "Chequing" and billpmt["trns"]["AMOUNT"] == "-105.00"
+    pay_split = billpmt["splits"][0]
+    assert pay_split["ACCNT"] == "Accounts Payable"
+    assert pay_split["PAYMETH"] == "Cheque"
+    assert pay_split["LINKTYPE"] == "BILL" and pay_split["LINKREFNUM"] == "1042"
     payment = by_type["PAYMENT"]
     assert payment["trns"]["ACCNT"] == "Undeposited Funds"
     # Receivables post gross to A/R; the HST/GST on the row stays CSV-only.
@@ -410,6 +419,8 @@ def test_missing_qb_links_groups_by_record_and_counts_unassigned(conn, client_id
     assert "HST/GST account" in result["missing"]
     assert "Tax vendor" in result["missing"]
     assert "HST/GST purchase tax item: GST 5%" in result["missing"]
+    assert "Accounts Payable account" in result["missing"]
+    assert "Payment method for account: Chequing" in result["missing"]
     assert "1 transaction with no expense account matched" in result["unassigned"]
     assert "1 transaction with no vendor matched" in result["unassigned"]
 
@@ -434,3 +445,39 @@ def test_excluded_transactions_are_not_exported_to_quickbooks(conn, client_id, t
     assert qb.missing_qb_links(conn, client_id, statement_id) == {
         "missing": [], "unassigned": [], "payment_method_missing": False,
     }
+
+
+def test_apply_import_create_qb_tax_and_rate_match_rule(conn, client_id, tmp_path):
+    batch_id = qb.store_import(conn, tmp_path, client_id, "qb.iif", FIXTURE.read_bytes())
+    wrong_rate = taxes_service.create_tax(conn, client_id, "hst_gst", "HST 13%", "13")
+
+    with pytest.raises(ValidationError, match="same rate"):
+        qb.apply_import(conn, tmp_path, client_id, batch_id, {"taxitem_0": f"tax:{wrong_rate}"}, {})
+    assert qb.get_import(conn, client_id, batch_id)["status"] == "pending"
+
+    batch = qb.apply_import(conn, tmp_path, client_id, batch_id, {"taxitem_0": "create_qb"}, {})
+    assert batch["status"] == "applied"
+    created = next(
+        t for t in taxes_service.list_taxes(conn, client_id)
+        if t.name == "GST On Purchase 5% (QB)"
+    )
+    assert created.rate_e4 == 50000
+    assert qb.find_link(conn, client_id, "tax_item", created.id, "purchase")["qb_name"] == "GST On Purchase 5%"
+
+
+def test_date_format_inferred_from_transaction_dates(conn, client_id, tmp_path):
+    data = (
+        "!TRNS\tTRNSTYPE\tDATE\tACCNT\tNAME\tAMOUNT\n"
+        "TRNS\tCHECK\t24/08/2026\tChequing\tVendor\t-10.00\n"
+    ).encode("cp1252")
+    with pytest.raises(ValidationError, match="Detected QuickBooks date format DD/MM/YYYY"):
+        qb.store_import(conn, tmp_path, client_id, "txn.iif", data)
+    assert qb.get_date_format(conn, client_id) == "DD/MM/YYYY"
+
+    data = (
+        "!TRNS\tTRNSTYPE\tDATE\tACCNT\tNAME\tAMOUNT\n"
+        "TRNS\tCHECK\t08/24/2026\tChequing\tVendor\t-10.00\n"
+    ).encode("cp1252")
+    with pytest.raises(ValidationError, match="Detected QuickBooks date format MM/DD/YYYY"):
+        qb.store_import(conn, tmp_path, client_id, "txn2.iif", data)
+    assert qb.get_date_format(conn, client_id) == "MM/DD/YYYY"

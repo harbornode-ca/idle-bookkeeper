@@ -28,6 +28,7 @@ LINK_KINDS = (
 )
 SPECIAL_ROLES = (
     "accounts_receivable",
+    "accounts_payable",
     "undeposited_funds",
     "gst_hst_payable",
     "tax_vendor",
@@ -311,20 +312,42 @@ def missing_qb_links(conn, client_id, statement_id) -> dict:
             missing.append("Undeposited Funds account")
         if not find_special(conn, client_id, "accounts_receivable"):
             missing.append("Accounts Receivable account")
+    purchases = conn.execute(
+        "SELECT COUNT(*) AS n FROM transactions WHERE statement_id = ? AND excluded = 0 "
+        "AND txn_type = 'expense' AND direction = 'debit'",
+        (statement_id,),
+    ).fetchone()
+    if purchases["n"]:
+        if not find_special(conn, client_id, "accounts_payable"):
+            missing.append("Accounts Payable account")
+        acct = conn.execute(
+            "SELECT name, qb_payment_method FROM accounts WHERE id = ?",
+            (conn.execute(
+                "SELECT account_id FROM statements WHERE id = ?", (statement_id,)
+            ).fetchone()["account_id"],),
+        ).fetchone()
+        if acct is not None and not acct["qb_payment_method"]:
+            missing.append(f"Payment method for account: {acct['name']}")
     taxed = conn.execute(
         "SELECT COUNT(*) AS n FROM transactions WHERE statement_id = ? AND excluded = 0 "
         "AND txn_type = 'expense' AND hst_gst_tax_id IS NOT NULL",
         (statement_id,),
     ).fetchone()
-    if taxed["n"]:
-        if not find_special(conn, client_id, "gst_hst_payable"):
-            missing.append("HST/GST account")
+    if taxed["n"] and not find_special(conn, client_id, "gst_hst_payable"):
+        missing.append("HST/GST account")
+    taxed_debit = conn.execute(
+        "SELECT COUNT(*) AS n FROM transactions WHERE statement_id = ? AND excluded = 0 "
+        "AND txn_type = 'expense' AND direction = 'debit' AND hst_gst_tax_id IS NOT NULL",
+        (statement_id,),
+    ).fetchone()
+    if taxed_debit["n"]:
         if not find_special(conn, client_id, "tax_vendor"):
             missing.append("Tax vendor")
         for tax_row in conn.execute(
             "SELECT DISTINCT ht.id AS id, ht.name AS name FROM transactions t "
             "JOIN taxes ht ON ht.id = t.hst_gst_tax_id "
-            "WHERE t.statement_id = ? AND t.excluded = 0 AND t.txn_type = 'expense'",
+            "WHERE t.statement_id = ? AND t.excluded = 0 AND t.txn_type = 'expense' "
+            "AND t.direction = 'debit'",
             (statement_id,),
         ).fetchall():
             if not find_link(conn, client_id, "tax_item", tax_row["id"], "purchase"):
@@ -352,10 +375,37 @@ def missing_qb_links(conn, client_id, statement_id) -> dict:
     }
 
 
+def _infer_date_format(doc) -> str | None:
+    """Detect MM/DD vs DD/MM from dated rows: a component over 12 can
+    only be the day. ISO dates (2026-12-24) give no evidence."""
+    evidence = set()
+    candidates = [row.get("DATE", "") for row in doc.sections.get("HDR", [])]
+    for block in doc.transactions:
+        candidates.append(block["trns"].get("DATE", ""))
+    for value in candidates:
+        parts = (value or "").strip().split("/")
+        if len(parts) != 3 or not all(p.isdigit() for p in parts):
+            continue
+        first, second = int(parts[0]), int(parts[1])
+        if first > 12 and second <= 12:
+            evidence.add("DD/MM/YYYY")
+        elif second > 12 and first <= 12:
+            evidence.add("MM/DD/YYYY")
+    return evidence.pop() if len(evidence) == 1 else None
+
+
 def store_import(conn, upload_dir: Path, client_id: int, filename: str, data: bytes) -> int:
     get_client(conn, client_id)
     doc = parse_iif(data)
+    inferred = _infer_date_format(doc)
+    if inferred:
+        set_date_format(conn, client_id, inferred)
     if not any(doc.sections.get(name) for name in ("ACCNT", "CUST", "VEND", "PAYMETH")):
+        if inferred:
+            raise ValidationError(
+                f"Detected QuickBooks date format {inferred} from that file and saved it. "
+                "Upload a lists file to import QuickBooks data."
+            )
         raise ValidationError("No QuickBooks lists found in that file.")
     directory = upload_dir / "qb-imports" / str(client_id)
     directory.mkdir(parents=True, exist_ok=True)
@@ -499,6 +549,7 @@ def build_preview(conn, client_id, data: bytes) -> dict:
                 "index": i,
                 "name": name,
                 "price": price_raw,
+                "rate_e4": rate_e4,
                 "account": r.get("ACCNT", ""),
                 "taxvend": r.get("TAXVEND", ""),
                 "refnum": r.get("REFNUM", ""),
@@ -513,6 +564,22 @@ def _find_by_name(conn, table, client_id, name):
         f"SELECT id, archived FROM {table} WHERE client_id = ? AND name = ? COLLATE NOCASE ORDER BY id",
         (client_id, name),
     ).fetchone()
+
+
+def _qb_tax_for_item(conn, client_id, row, item_rate) -> int:
+    """Reuse/create the IBK tax for an imported purchase tax item, named
+    "<item> (QB)" so imported taxes are recognizable in dropdowns."""
+    name = f"{(row.get('NAME', '') or '').strip()} (QB)"
+    existing = conn.execute(
+        "SELECT id, archived FROM taxes WHERE client_id = ? AND name = ? COLLATE NOCASE "
+        "ORDER BY id LIMIT 1",
+        (client_id, name),
+    ).fetchone()
+    if existing is not None:
+        if existing["archived"]:
+            conn.execute("UPDATE taxes SET archived = 0 WHERE id = ?", (existing["id"],))
+        return existing["id"]
+    return taxes_service.create_tax(conn, client_id, "hst_gst", name, taxes_service.format_rate(item_rate))
 
 
 def apply_import(conn, upload_dir: Path, client_id: int, import_id: int, selections: dict, specials: dict) -> sqlite3.Row:
@@ -668,10 +735,31 @@ def _apply_import_inner(conn, upload_dir: Path, client_id: int, import_id: int, 
             if "purchase" not in (r.get("NAME", "")).lower():
                 continue
             value = choice("taxitem", i)
-            if value == "skip" or not value.startswith("tax:"):
+            if value == "skip":
                 skipped += 1
                 continue
-            tax_id = int(value.split(":", 1)[1])
+            price_raw = r.get("PRICE", "")
+            try:
+                item_rate = taxes_service.parse_rate_percent(price_raw) if price_raw else None
+            except ValidationError:
+                item_rate = None
+            if value == "create_qb":
+                if item_rate is None:
+                    raise ValidationError(
+                        f"Cannot create a tax from '{r.get('NAME', '')}' without a valid rate."
+                    )
+                tax_id = _qb_tax_for_item(conn, client_id, r, item_rate)
+                created += 1
+            elif value.startswith("tax:"):
+                tax_id = int(value.split(":", 1)[1])
+                tax = taxes_service.get_tax(conn, client_id, tax_id)
+                if tax.kind != "hst_gst" or item_rate is None or tax.rate_e4 != item_rate:
+                    raise ValidationError(
+                        "A purchase tax item can only be assigned to an HST/GST tax with the same rate."
+                    )
+            else:
+                skipped += 1
+                continue
             _upsert_link_row(
                 conn, client_id, "tax_item", tax_id, r.get("NAME", ""),
                 r.get("REFNUM", ""), "COMPTAX", r.get("PRICE", ""), "purchase",
@@ -722,9 +810,11 @@ def _special_name(conn, client_id, role):
 def generate_blocks(conn, client_id, statement_id):
     statement = get_statement(conn, client_id, statement_id)
     account_type_row = conn.execute(
-        "SELECT account_type FROM accounts WHERE id = ?", (statement.account_id,)
+        "SELECT account_type, name, qb_payment_method FROM accounts WHERE id = ?",
+        (statement.account_id,),
     ).fetchone()
     account_type = account_type_row["account_type"]
+    pay_method = account_type_row["qb_payment_method"] or ""
     rows = conn.execute(
         "SELECT t.*, ht.rate_e4 AS hst_rate FROM transactions t "
         "LEFT JOIN taxes ht ON ht.id = t.hst_gst_tax_id "
@@ -744,6 +834,7 @@ def generate_blocks(conn, client_id, statement_id):
     statement_account = require_name("account", statement.account_id, "", "statement account")
     hst_account = _special_name(conn, client_id, "gst_hst_payable") or ""
     tax_vendor = _special_name(conn, client_id, "tax_vendor") or ""
+    ap_account = _special_name(conn, client_id, "accounts_payable") or ""
 
     for row in rows:
         memo = f"{row['description']} IBK#{row['id']}".strip()[:500]
@@ -763,51 +854,84 @@ def generate_blocks(conn, client_id, statement_id):
                 "",
                 f"expense account for transaction {row['id']}",
             )
-            factor = 1 if direction == "debit" else -1
             subtotal, hst_amt = split_tax_amounts(total, row["hst_rate"])
-            splits = [
-                {"account": exp_name, "name": vendor_name, "amount_cents": factor * subtotal, "memo": memo}
-            ]
-            if hst_amt:
-                item_name = (
-                    _link_name(conn, client_id, "tax_item", row["hst_gst_tax_id"], "purchase")
-                    if row["hst_gst_tax_id"]
-                    else None
-                )
-                if not item_name:
-                    missing.append(
-                        f"Link needed: QB purchase tax item for HST/GST tax #{row['hst_gst_tax_id']}"
-                    )
-                elif not hst_account:
-                    missing.append("Link needed: HST/GST account")
-                elif not tax_vendor:
-                    missing.append("Link needed: tax vendor")
-                else:
-                    # Input tax credit: a positive (debit) amount on the
-                    # HST/GST payable account reduces what is owed,
-                    # referenced by the QuickBooks purchase tax item.
-                    price = (
-                        f"{taxes_service.format_rate(row['hst_rate'])}%"
-                        if row["hst_rate"] is not None
-                        else ""
-                    )
-                    splits.append(
-                        {
-                            "account": hst_account,
-                            "name": tax_vendor,
-                            "amount_cents": factor * hst_amt,
-                            "memo": memo,
-                            "invitem": item_name,
-                            "price": price,
-                        }
-                    )
             if direction == "debit":
-                trns_type = "CHECK" if account_type == "Bank" else "CREDIT CARD"
-                trns_amount = -total
+                # Vendor purchase: a bill to the vendor (expense subtotal
+                # plus the HST/GST input tax credit referencing the QB
+                # purchase tax item), paid from the statement account by
+                # bill payment carrying the account's payment method.
+                if not ap_account:
+                    missing.append("Link needed: Accounts Payable account")
+                if not pay_method:
+                    missing.append(
+                        f"Link needed: payment method for account {account_type_row['name']}"
+                    )
+                splits = [
+                    {"account": exp_name, "name": vendor_name, "amount_cents": subtotal, "memo": memo}
+                ]
+                if hst_amt:
+                    item_name = (
+                        _link_name(conn, client_id, "tax_item", row["hst_gst_tax_id"], "purchase")
+                        if row["hst_gst_tax_id"]
+                        else None
+                    )
+                    if not item_name:
+                        missing.append(
+                            f"Link needed: QB purchase tax item for HST/GST tax #{row['hst_gst_tax_id']}"
+                        )
+                    elif not hst_account:
+                        missing.append("Link needed: HST/GST account")
+                    elif not tax_vendor:
+                        missing.append("Link needed: tax vendor")
+                    else:
+                        price = (
+                            f"{taxes_service.format_rate(row['hst_rate'])}%"
+                            if row["hst_rate"] is not None
+                            else ""
+                        )
+                        splits.append(
+                            {
+                                "account": hst_account,
+                                "name": tax_vendor,
+                                "amount_cents": hst_amt,
+                                "memo": memo,
+                                "invitem": item_name,
+                                "price": price,
+                            }
+                        )
+                bill_docnum = docnum or f"IBK-{row['id']}"
+                blocks.append(TxnBlock("BILL", row["txn_date"], ap_account, vendor_name, -total, splits, bill_docnum, memo))
+                pay_splits = [
+                    {
+                        "account": ap_account,
+                        "name": vendor_name,
+                        "amount_cents": total,
+                        "memo": memo,
+                        "paymeth": pay_method,
+                        "linktype": "BILL",
+                        "linkrefnum": bill_docnum,
+                    }
+                ]
+                blocks.append(TxnBlock("BILLPMT", row["txn_date"], statement_account, vendor_name, -total, pay_splits, docnum, memo))
             else:
+                # Refund: plain splits, tax reversed on the HST/GST account.
+                splits = [
+                    {"account": exp_name, "name": vendor_name, "amount_cents": -subtotal, "memo": memo}
+                ]
+                if hst_amt:
+                    if not hst_account:
+                        missing.append("Link needed: HST/GST account")
+                    else:
+                        splits.append(
+                            {
+                                "account": hst_account,
+                                "name": vendor_name,
+                                "amount_cents": -hst_amt,
+                                "memo": memo,
+                            }
+                        )
                 trns_type = "DEPOSIT" if account_type == "Bank" else "CCARD REFUND"
-                trns_amount = total
-            blocks.append(TxnBlock(trns_type, row["txn_date"], statement_account, vendor_name, trns_amount, splits, docnum, memo))
+                blocks.append(TxnBlock(trns_type, row["txn_date"], statement_account, vendor_name, total, splits, docnum, memo))
         elif ttype == "receivable":
             customer_name = require_name(
                 "customer", row["customer_id"], "", f"customer for transaction {row['id']}"

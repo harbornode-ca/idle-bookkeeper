@@ -314,3 +314,25 @@ def test_quickbooks_dropdown_notes_names_shared_with_other_records(client):
     )
     assert response.status_code == 303
     assert client.get("/clients/1/accounts").text.count("<strong>QuickBooks:</strong> Chequing") == 2
+
+
+def test_account_payment_method_set_from_imported_methods(client):
+    create_client(client)
+    client.post("/clients/1/accounts", data={"name": "TD Chequing", "account_type": "Bank", "currency": "CAD", "last4": "1234"})
+    import_qb_lists(client)
+
+    response = client.post(
+        "/clients/1/accounts/1",
+        data={"name": "TD Chequing", "account_type": "Bank", "currency": "CAD", "last4": "1234", "qb_name": "", "qb_payment_method": "Interac Debit"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert "<strong>QB Pay Method:</strong> Interac Debit" in client.get("/clients/1/accounts").text
+
+    response = client.post(
+        "/clients/1/accounts/1",
+        data={"name": "TD Chequing", "account_type": "Bank", "currency": "CAD", "last4": "1234", "qb_name": "", "qb_payment_method": "Made Up"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 400
+    assert "imported lists" in response.text

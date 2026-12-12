@@ -64,6 +64,7 @@ class Account:
     last4: str
     date_input_format: str
     archived: bool
+    qb_payment_method: str = ""
 
     @classmethod
     def from_row(cls, row: sqlite3.Row) -> Account:
@@ -76,6 +77,7 @@ class Account:
             last4=row["last4"],
             date_input_format=row["date_input_format"],
             archived=bool(row["archived"]),
+            qb_payment_method=row["qb_payment_method"] or "",
         )
 
 
@@ -151,8 +153,8 @@ def list_accounts(
     conn: sqlite3.Connection, client_id: int, include_archived: bool = False
 ) -> list[Account]:
     sql = (
-        "SELECT id, client_id, name, account_type, currency, last4, date_input_format, archived "
-        "FROM accounts WHERE client_id = ?"
+        "SELECT id, client_id, name, account_type, currency, last4, date_input_format, archived, "
+        "qb_payment_method FROM accounts WHERE client_id = ?"
     )
     if not include_archived:
         sql += " AND archived = 0"
@@ -194,18 +196,24 @@ def update_account(
     currency: str,
     last4: str,
     date_input_format: str = "auto",
+    qb_payment_method: str | None = None,
 ) -> None:
     _require(conn, "accounts", account_id, client_id)
     name, account_type, currency, last4, date_input_format = _clean_account_fields(
         name, account_type, currency, last4, date_input_format
     )
     _check_unique(conn, "accounts", name, client_id=client_id, exclude_id=account_id)
+    if qb_payment_method is None:
+        qb_payment_method = conn.execute(
+            "SELECT qb_payment_method FROM accounts WHERE id = ?", (account_id,)
+        ).fetchone()["qb_payment_method"] or ""
 
     with conn:
         conn.execute(
             "UPDATE accounts SET name = ?, account_type = ?, currency = ?, last4 = ?, "
-            "date_input_format = ? WHERE id = ? AND client_id = ?",
-            (name, account_type, currency, last4, date_input_format, account_id, client_id),
+            "date_input_format = ?, qb_payment_method = ? WHERE id = ? AND client_id = ?",
+            (name, account_type, currency, last4, date_input_format,
+             qb_payment_method.strip(), account_id, client_id),
         )
 
 
