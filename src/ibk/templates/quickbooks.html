@@ -71,6 +71,14 @@
                 </select>
             </label>
             {% endfor %}
+            <label>Tax vendor
+                <select name="special_tax_vendor">
+                    <option value="">None</option>
+                    {% for row in preview.vendors %}
+                    <option value="{{ row.name }}" {% if row.name == "Receiver General" %}selected{% endif %}>{{ row.name }}</option>
+                    {% endfor %}
+                </select>
+            </label>
         </div>
 
         <h3>Accounts ({{ preview.accounts|length }})</h3>
@@ -164,7 +172,25 @@
             </tbody>
         </table>
 
-        <p><small>Classes found: {{ preview.classes|join(", ") or "none" }}</small></p>
+        <h3>Purchase tax items ({{ preview.tax_items|length }})</h3>
+        <table>
+            <thead><tr><th>QB purchase tax item</th><th>Rate</th><th>Payable account</th><th>Tax vendor</th><th>Link IBK HST/GST tax</th></tr></thead>
+            <tbody>
+                {% for row in preview.tax_items %}
+                <tr>
+                    <td>{{ row.name }}</td><td>{{ row.price }}</td><td>{{ row.account }}</td><td>{{ row.taxvend }}</td>
+                    <td>
+                        <select name="taxitem_{{ row.index }}">
+                            <option value="skip" {% if not row.suggestion_id %}selected{% endif %}>Skip</option>
+                            {% for tax in taxes %}<option value="tax:{{ tax.id }}" {% if row.suggestion_id == tax.id %}selected{% endif %}>{{ tax.name }} ({{ tax.rate_percent }}%)</option>{% endfor %}
+                        </select>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+
+        <p><small>Sales tax codes found: {% for code in preview.tax_codes %}{{ code.CODE }} {% endfor %}| Classes found: {{ preview.classes|join(", ") or "none" }}</small></p>
         <p><small>Use Apply Import in the bar pinned at the bottom of the window.</small></p>
     </form>
 </article>
@@ -201,6 +227,7 @@
                     <option value="vendor">Vendor</option>
                     <option value="customer">Customer</option>
                     <option value="payment_method">Payment method</option>
+                    <option value="tax_item">Purchase tax item</option>
                     <option value="special">Special account</option>
                 </select>
             </label>

@@ -81,7 +81,7 @@ def _add_statement(conn, client_id, account_id, txns, account_type="Bank"):
     return statement_id
 
 
-def _setup_links(conn, client_id, account_id, vendor_id, expense_id, customer_id, method_id):
+def _setup_links(conn, client_id, account_id, vendor_id, expense_id, customer_id, method_id, hst_tax_id=None):
     qb.upsert_link(conn, client_id, "account", account_id, "Chequing", "8", "BANK", "1000")
     qb.upsert_link(conn, client_id, "vendor", vendor_id, "Amazon", "61")
     qb.upsert_link(conn, client_id, "expense_account", expense_id, "Office Supplies New", "36", "EXP", "6790")
@@ -90,6 +90,9 @@ def _setup_links(conn, client_id, account_id, vendor_id, expense_id, customer_id
     qb.upsert_link(conn, client_id, "special", None, "GST/HST Payable", role="gst_hst_payable")
     qb.upsert_link(conn, client_id, "special", None, "Undeposited Funds", role="undeposited_funds")
     qb.upsert_link(conn, client_id, "special", None, "Accounts Receivable", role="accounts_receivable")
+    qb.upsert_link(conn, client_id, "special", None, "Receiver General", role="tax_vendor")
+    if hst_tax_id is not None:
+        qb.upsert_link(conn, client_id, "tax_item", hst_tax_id, "GST On Purchase 5%", "101", "COMPTAX", "5.0%", "purchase")
 
 
 def test_apply_import_creates_and_links(conn, client_id, tmp_path):
@@ -105,10 +108,13 @@ def test_apply_import_creates_and_links(conn, client_id, tmp_path):
         "paymeth_0": "create",
         "paymeth_1": "skip",
     }
+    hst_id = taxes_service.create_tax(conn, client_id, "hst_gst", "GST 5%", "5")
+    selections["taxitem_0"] = f"tax:{hst_id}"
     specials = {
         "accounts_receivable": "Accounts Receivable",
         "undeposited_funds": "Undeposited Funds",
         "gst_hst_payable": "GST/HST Payable",
+        "tax_vendor": "Receiver General",
     }
 
     batch = qb.apply_import(conn, tmp_path, client_id, batch_id, selections, specials)
@@ -121,6 +127,9 @@ def test_apply_import_creates_and_links(conn, client_id, tmp_path):
     assert "AMAZON.COM" in aliases
     assert qb.find_special(conn, client_id, "undeposited_funds")["qb_name"] == "Undeposited Funds"
     assert qb.find_special(conn, client_id, "gst_hst_payable")["qb_name"] == "GST/HST Payable"
+    assert qb.find_link(conn, client_id, "tax_item", hst_id, "purchase")["qb_name"] == "GST On Purchase 5%"
+    assert qb.find_link(conn, client_id, "tax_code", None, "code_G") is not None
+    assert qb.find_special(conn, client_id, "tax_vendor")["qb_name"] == "Receiver General"
     with pytest.raises(ValidationError, match="already been applied"):
         qb.apply_import(conn, tmp_path, client_id, batch_id, selections, specials)
 
@@ -144,10 +153,11 @@ def test_export_generation_blocks_and_balance(conn, client_id, tmp_path):
     with pytest.raises(ValidationError, match="Missing QuickBooks links"):
         qb.create_qb_export(conn, tmp_path, client_id, statement_id)
 
-    _setup_links(conn, client_id, account_id, vendor, office, customer, method)
+    _setup_links(conn, client_id, account_id, vendor, office, customer, method, hst_id)
     record, warnings = qb.create_qb_export(conn, tmp_path, client_id, statement_id)
 
     data = qb.qb_export_path(tmp_path, record).read_bytes()
+    assert b"TAXCODE" not in data
     doc = parse_iif(data)
     assert len(doc.transactions) == 2
     by_type = {b["trns"]["TRNSTYPE"]: b for b in doc.transactions}
@@ -157,9 +167,11 @@ def test_export_generation_blocks_and_balance(conn, client_id, tmp_path):
     assert check["trns"]["DOCNUM"] == "1042"
     split_amounts = [float(s["AMOUNT"]) for s in check["splits"]]
     assert abs(sum(split_amounts) + float(check["trns"]["AMOUNT"])) < 0.001
-    assert all(not s.get("INVITEM") for s in check["splits"])
     by_account = {s["ACCNT"]: float(s["AMOUNT"]) for s in check["splits"]}
     assert by_account == {"Office Supplies New": 100.00, "GST/HST Payable": 5.00}
+    tax_split = next(s for s in check["splits"] if s.get("INVITEM"))
+    assert tax_split["INVITEM"] == "GST On Purchase 5%"
+    assert tax_split["NAME"] == "Receiver General"
     payment = by_type["PAYMENT"]
     assert payment["trns"]["ACCNT"] == "Undeposited Funds"
     # Receivables post gross to A/R; the HST/GST on the row stays CSV-only.
@@ -196,7 +208,7 @@ def test_quickbooks_page_and_import_flow(http, tmp_path):
     assert uploaded.status_code == 303
     preview = http.get("/clients/1/quickbooks?preview=1")
     assert "Office Supplies New" in preview.text
-    assert "HST/GST account (ITC)" in preview.text
+    assert "GST On Purchase 5%" in preview.text
     assert ">Create IBK account</option>" in preview.text
     assert 'name="acc_last4_0"' in preview.text
     # Pinned bar: export form on the left, Apply Import (preview form) on the right.
@@ -396,6 +408,8 @@ def test_missing_qb_links_groups_by_record_and_counts_unassigned(conn, client_id
     assert "Undeposited Funds account" in result["missing"]
     assert "Accounts Receivable account" in result["missing"]
     assert "HST/GST account" in result["missing"]
+    assert "Tax vendor" in result["missing"]
+    assert "HST/GST purchase tax item: GST 5%" in result["missing"]
     assert "1 transaction with no expense account matched" in result["unassigned"]
     assert "1 transaction with no vendor matched" in result["unassigned"]
 

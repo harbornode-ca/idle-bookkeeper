@@ -7,6 +7,7 @@ from pathlib import Path
 
 from ibk.services import clients as clients_service
 from ibk.services import customers as customers_service
+from ibk.services import taxes as taxes_service
 from ibk.services import transaction_lists as lists_service
 from ibk.services import vendors as vendors_service
 from ibk.services.clients import NotFoundError, ValidationError, get_client
@@ -20,6 +21,8 @@ LINK_KINDS = (
     "vendor",
     "customer",
     "payment_method",
+    "tax_item",
+    "tax_code",
     "class",
     "special",
 )
@@ -27,6 +30,7 @@ SPECIAL_ROLES = (
     "accounts_receivable",
     "undeposited_funds",
     "gst_hst_payable",
+    "tax_vendor",
 )
 _ENTITY_TABLES = {
     "expense_account": "expense_accounts",
@@ -312,8 +316,19 @@ def missing_qb_links(conn, client_id, statement_id) -> dict:
         "AND txn_type = 'expense' AND hst_gst_tax_id IS NOT NULL",
         (statement_id,),
     ).fetchone()
-    if taxed["n"] and not find_special(conn, client_id, "gst_hst_payable"):
-        missing.append("HST/GST account")
+    if taxed["n"]:
+        if not find_special(conn, client_id, "gst_hst_payable"):
+            missing.append("HST/GST account")
+        if not find_special(conn, client_id, "tax_vendor"):
+            missing.append("Tax vendor")
+        for tax_row in conn.execute(
+            "SELECT DISTINCT ht.id AS id, ht.name AS name FROM transactions t "
+            "JOIN taxes ht ON ht.id = t.hst_gst_tax_id "
+            "WHERE t.statement_id = ? AND t.excluded = 0 AND t.txn_type = 'expense'",
+            (statement_id,),
+        ).fetchall():
+            if not find_link(conn, client_id, "tax_item", tax_row["id"], "purchase"):
+                missing.append(f"HST/GST purchase tax item: {tax_row['name']}")
     unassigned = []
     for label, where in (
         ("expense account", "txn_type = 'expense' AND expense_account_id IS NULL"),
@@ -456,8 +471,40 @@ def build_preview(conn, client_id, data: bytes) -> dict:
             }
             for i, r in enumerate(doc.sections.get("PAYMETH", []))
         ],
+        "tax_items": [],
+        "tax_codes": doc.sections.get("SALESTAXCODE", []),
         "classes": [r.get("NAME", "") for r in doc.sections.get("CLASS", [])],
     }
+    all_taxes = taxes_service.list_taxes(conn, client_id, include_archived=True)
+    for i, r in enumerate(doc.sections.get("INVITEM", [])):
+        if r.get("INVITEMTYPE") != "COMPTAX" or r.get("HIDDEN") == "Y":
+            continue
+        name = r.get("NAME", "")
+        if "purchase" not in name.lower():
+            continue
+        price_raw = r.get("PRICE", "")
+        rate_e4 = None
+        try:
+            rate_e4 = taxes_service.parse_rate_percent(price_raw) if price_raw else None
+        except ValidationError:
+            rate_e4 = None
+        suggestion_id = None
+        if rate_e4 is not None:
+            for tax in all_taxes:
+                if tax.kind == "hst_gst" and tax.rate_e4 == rate_e4:
+                    suggestion_id = tax.id
+                    break
+        preview["tax_items"].append(
+            {
+                "index": i,
+                "name": name,
+                "price": price_raw,
+                "account": r.get("ACCNT", ""),
+                "taxvend": r.get("TAXVEND", ""),
+                "refnum": r.get("REFNUM", ""),
+                "suggestion_id": suggestion_id,
+            }
+        )
     return preview
 
 
@@ -615,6 +662,30 @@ def _apply_import_inner(conn, upload_dir: Path, client_id: int, import_id: int, 
                 conn.execute("UPDATE payment_methods SET archived = 1 WHERE id = ?", (entity_id,))
             linked += 1
 
+        for i, r in enumerate(doc.sections.get("INVITEM", [])):
+            if r.get("INVITEMTYPE") != "COMPTAX" or r.get("HIDDEN") == "Y":
+                continue
+            if "purchase" not in (r.get("NAME", "")).lower():
+                continue
+            value = choice("taxitem", i)
+            if value == "skip" or not value.startswith("tax:"):
+                skipped += 1
+                continue
+            tax_id = int(value.split(":", 1)[1])
+            _upsert_link_row(
+                conn, client_id, "tax_item", tax_id, r.get("NAME", ""),
+                r.get("REFNUM", ""), "COMPTAX", r.get("PRICE", ""), "purchase",
+            )
+            linked += 1
+
+        for code_row in doc.sections.get("SALESTAXCODE", []):
+            code = (code_row.get("CODE") or "").strip()
+            if code:
+                _upsert_link_row(
+                    conn, client_id, "tax_code", None, code,
+                    code_row.get("REFNUM", ""), "", "", f"code_{code}",
+                )
+
         for r in doc.sections.get("CLASS", []):
             name = (r.get("NAME") or "").strip()
             if name:
@@ -672,6 +743,7 @@ def generate_blocks(conn, client_id, statement_id):
 
     statement_account = require_name("account", statement.account_id, "", "statement account")
     hst_account = _special_name(conn, client_id, "gst_hst_payable") or ""
+    tax_vendor = _special_name(conn, client_id, "tax_vendor") or ""
 
     for row in rows:
         memo = f"{row['description']} IBK#{row['id']}".strip()[:500]
@@ -697,17 +769,36 @@ def generate_blocks(conn, client_id, statement_id):
                 {"account": exp_name, "name": vendor_name, "amount_cents": factor * subtotal, "memo": memo}
             ]
             if hst_amt:
-                if not hst_account:
+                item_name = (
+                    _link_name(conn, client_id, "tax_item", row["hst_gst_tax_id"], "purchase")
+                    if row["hst_gst_tax_id"]
+                    else None
+                )
+                if not item_name:
+                    missing.append(
+                        f"Link needed: QB purchase tax item for HST/GST tax #{row['hst_gst_tax_id']}"
+                    )
+                elif not hst_account:
                     missing.append("Link needed: HST/GST account")
+                elif not tax_vendor:
+                    missing.append("Link needed: tax vendor")
                 else:
                     # Input tax credit: a positive (debit) amount on the
-                    # HST/GST payable account reduces what is owed.
+                    # HST/GST payable account reduces what is owed,
+                    # referenced by the QuickBooks purchase tax item.
+                    price = (
+                        f"{taxes_service.format_rate(row['hst_rate'])}%"
+                        if row["hst_rate"] is not None
+                        else ""
+                    )
                     splits.append(
                         {
                             "account": hst_account,
-                            "name": vendor_name,
+                            "name": tax_vendor,
                             "amount_cents": factor * hst_amt,
                             "memo": memo,
+                            "invitem": item_name,
+                            "price": price,
                         }
                     )
             if direction == "debit":

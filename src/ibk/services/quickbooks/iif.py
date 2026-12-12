@@ -103,7 +103,6 @@ SPL_COLUMNS = [
     "INVITEM",
     "PRICE",
     "PAYMETH",
-    "TAXCODE",
 ]
 
 
@@ -170,7 +169,6 @@ def render_iif(blocks: list[TxnBlock], date_format: str) -> bytes:
                         split.get("invitem", ""),
                         split.get("price", ""),
                         split.get("paymeth", ""),
-                        split.get("taxcode", ""),
                     ]
                 )
             )
