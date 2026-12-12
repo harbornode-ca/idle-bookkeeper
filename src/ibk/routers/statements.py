@@ -151,6 +151,7 @@ def _render_review(
 ) -> Response:
     from ibk.services import customers as customers_service
     from ibk.services import exports as exports_service
+    from ibk.services.quickbooks import quickbooks as qb_service
     from ibk.services import matching as matching_service
     from ibk.services import transaction_lists as lists_service
     from ibk.services import vendors as vendors_service
@@ -201,6 +202,7 @@ def _render_review(
             ),
             "pst_taxes": _tax_options(conn, client_id, "pst", transactions),
             "exports": exports_service.list_exports(conn, client_id, statement_id),
+            "qb_exports": qb_service.list_qb_exports(conn, client_id, statement_id),
             "error": error,
             "status_labels": service.STATUS_LABELS,
         },

@@ -20,6 +20,7 @@ To use the app:
 - Automatic detection of account type (`Bank` or `Credit`) and currency (default CAD), with per-statement overrides.
 - Every transaction has a type (Expense, Deposit, Receivable, or Payment) identified by keyword rules on the client's Statement settings page, with a manual override on the review page. Matching assigns vendors/expense accounts to expenses and customers/payment methods to receivables by alias rules, then embeddings (65% floor).
 - Review rows can be multi-selected for bulk date/type/tax/party changes, and dates, descriptions, and amounts can be corrected individually via edit dialogs.
+- QuickBooks Desktop 2024 via IIF: import QB lists (chart of accounts, customers, vendors, payment methods, sales tax codes, tax items) into IBK with confirmed links, and export a statement's transactions to QB as a balanced IIF file (checks, credit-card charges/refunds, deposits, customer payments into Undeposited Funds, transfers) with tax-item splits. See the client's QuickBooks page.
 - CSV export of **all** transactions with columns `Date, Type, Vendor, Exp Acc, Customer, Payment Method, Deposit Type, From Account, Acc Type, Amount, Subtotal, HST/GST, PST, Currency, Notes`.
 
 ## Export Rules
@@ -29,6 +30,7 @@ To use the app:
 - Bank deposits containing a returns keyword (seeded: `REFUND`, `RETURN`, `REIMBURS`, `REVERSAL`) are typed Expense (refunds). Credit credits that match no payment keyword are treated as refunds automatically. Bank credits matching a receivable keyword are Receivables; other bank credits are Deposits.
 - Amount and Currency are in the account's currency. The merchant's original amount, currency, and reference numbers go in Notes.
 - Taxes (Expense, Deposit, and Receivable rows; payments export untaxed): Subtotal is `Amount / (1 + HST/GST% + PST%)` using the rates assigned on the review page (None = 0%). The tax total is `Amount - Subtotal`, split between HST/GST and PST in proportion to their rates and rounded to the nearest penny so Subtotal + HST/GST + PST always equals Amount. Tax columns carry the same sign as Amount.
+- QuickBooks IIF export uses QB tax items (purchase items for expenses, sales items for deposits) on the tax splits. Receivables export as a payment applied to the customer into Undeposited Funds (no invoice application; deposit and A/R application happen in QuickBooks). Exports require every QB account/entity used to be linked on the client's QuickBooks page, and already-exported transactions are flagged because QuickBooks IIF import does not de-duplicate.
 
 ## Requirements
 

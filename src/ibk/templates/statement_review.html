@@ -213,6 +213,23 @@
     <form method="post" action="/clients/{{ client.id }}/statements/{{ statement.id }}/export">
         <button type="submit">Export CSV</button>
     </form>
+    <form method="post" action="/clients/{{ client.id }}/quickbooks/exports/{{ statement.id }}">
+        <button type="submit" class="secondary outline">Export IIF for QuickBooks</button>
+    </form>
+    {% if qb_exports %}
+    <h3>QuickBooks export history</h3>
+    <table>
+        <thead><tr><th>File</th><th>Created</th><th>Transactions</th><th></th></tr></thead>
+        <tbody>
+            {% for record in qb_exports %}
+            <tr>
+                <td>{{ record.filename }}</td><td>{{ record.created_at }}</td><td>{{ record.row_count }}</td>
+                <td class="actions"><a role="button" class="secondary outline" href="/clients/{{ client.id }}/quickbooks/exports/{{ record.id }}/download">Download</a></td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% endif %}
     {% if exports %}
     <h3>Export history</h3>
     <table>

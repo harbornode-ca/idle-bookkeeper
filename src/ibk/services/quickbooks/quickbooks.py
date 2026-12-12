@@ -1,0 +1,724 @@
+from __future__ import annotations
+
+import difflib
+import sqlite3
+import uuid
+from pathlib import Path
+
+from ibk.services import clients as clients_service
+from ibk.services import customers as customers_service
+from ibk.services import taxes as taxes_service
+from ibk.services import transaction_lists as lists_service
+from ibk.services import vendors as vendors_service
+from ibk.services.clients import NotFoundError, ValidationError, get_client
+from ibk.services.exports import split_tax_amounts
+from ibk.services.quickbooks.iif import TxnBlock, parse_iif, render_iif
+from ibk.services.statements import get_statement
+
+LINK_KINDS = (
+    "expense_account",
+    "account",
+    "vendor",
+    "customer",
+    "payment_method",
+    "deposit_type",
+    "tax",
+    "tax_item",
+    "class",
+    "tax_code",
+    "special",
+)
+SPECIAL_ROLES = (
+    "accounts_receivable",
+    "undeposited_funds",
+    "gst_hst_payable",
+    "pst_payable",
+    "tax_vendor",
+)
+_ENTITY_TABLES = {
+    "expense_account": "expense_accounts",
+    "account": "accounts",
+    "vendor": "vendors",
+    "customer": "customers",
+    "payment_method": "payment_methods",
+    "deposit_type": "deposit_types",
+    "tax": "taxes",
+}
+
+
+def get_date_format(conn, client_id) -> str:
+    get_client(conn, client_id)
+    with conn:
+        conn.execute("INSERT OR IGNORE INTO qb_settings (client_id) VALUES (?)", (client_id,))
+    row = conn.execute(
+        "SELECT date_format FROM qb_settings WHERE client_id = ?", (client_id,)
+    ).fetchone()
+    return row["date_format"]
+
+
+def set_date_format(conn, client_id, date_format) -> None:
+    get_client(conn, client_id)
+    if date_format not in ("MM/DD/YYYY", "DD/MM/YYYY", "YYYY-MM-DD"):
+        raise ValidationError("Choose a valid QuickBooks date format.")
+    with conn:
+        conn.execute(
+            "INSERT INTO qb_settings (client_id, date_format) VALUES (?, ?) "
+            "ON CONFLICT (client_id) DO UPDATE SET date_format = excluded.date_format",
+            (client_id, date_format),
+        )
+
+
+def list_links(conn, client_id) -> list[sqlite3.Row]:
+    get_client(conn, client_id)
+    return conn.execute(
+        "SELECT * FROM qb_links WHERE client_id = ? ORDER BY entity_kind, role, qb_name",
+        (client_id,),
+    ).fetchall()
+
+
+def find_link(conn, client_id, entity_kind, entity_id=None, role=""):
+    return conn.execute(
+        "SELECT * FROM qb_links WHERE client_id = ? AND entity_kind = ? "
+        "AND COALESCE(entity_id, -1) = ? AND role = ?",
+        (client_id, entity_kind, entity_id if entity_id is not None else -1, role),
+    ).fetchone()
+
+
+def find_special(conn, client_id, role):
+    return find_link(conn, client_id, "special", None, role)
+
+
+def upsert_link(conn, client_id, entity_kind, entity_id, qb_name, qb_refnum="", qb_type="", qb_number="", role=""):
+    get_client(conn, client_id)
+    if entity_kind not in LINK_KINDS:
+        raise ValidationError("Choose a valid QuickBooks link type.")
+    qb_name = (qb_name or "").strip()
+    if not qb_name:
+        raise ValidationError("QuickBooks name is required.")
+    if entity_kind in _ENTITY_TABLES and entity_id is not None:
+        table = _ENTITY_TABLES[entity_kind]
+        row = conn.execute(
+            f"SELECT id FROM {table} WHERE id = ? AND client_id = ?", (entity_id, client_id)
+        ).fetchone()
+        if row is None:
+            raise NotFoundError("Linked record not found.")
+    conflict = conn.execute(
+        "SELECT id, entity_id FROM qb_links WHERE client_id = ? AND entity_kind = ? "
+        "AND qb_name = ? COLLATE NOCASE AND role = ? AND COALESCE(entity_id, -1) != ?",
+        (client_id, entity_kind, qb_name, role, entity_id if entity_id is not None else -1),
+    ).fetchone()
+    if conflict is not None:
+        raise ValidationError(f"'{qb_name}' is already linked to a different record.")
+    with conn:
+        conn.execute(
+            "INSERT INTO qb_links (client_id, entity_kind, entity_id, qb_name, qb_refnum, qb_type, qb_number, role) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT (client_id, entity_kind, COALESCE(entity_id, -1), role) "
+            "DO UPDATE SET qb_name = excluded.qb_name, qb_refnum = excluded.qb_refnum, "
+            "qb_type = excluded.qb_type, qb_number = excluded.qb_number, updated_at = datetime('now')",
+            (client_id, entity_kind, entity_id, qb_name, qb_refnum, qb_type, qb_number, role),
+        )
+
+
+def delete_link(conn, client_id, link_id) -> None:
+    with conn:
+        cursor = conn.execute(
+            "DELETE FROM qb_links WHERE id = ? AND client_id = ?", (link_id, client_id)
+        )
+    if cursor.rowcount == 0:
+        raise NotFoundError("Link not found.")
+
+
+def store_import(conn, upload_dir: Path, client_id: int, filename: str, data: bytes) -> int:
+    get_client(conn, client_id)
+    doc = parse_iif(data)
+    if not any(doc.sections.get(name) for name in ("ACCNT", "CUST", "VEND", "PAYMETH", "INVITEM")):
+        raise ValidationError("No QuickBooks lists found in that file.")
+    directory = upload_dir / "qb-imports" / str(client_id)
+    directory.mkdir(parents=True, exist_ok=True)
+    stored_path = f"{client_id}/{uuid.uuid4().hex}.iif"
+    (upload_dir / "qb-imports" / stored_path).write_bytes(data)
+    safe_name = Path(filename).name or "quickbooks.iif"
+    with conn:
+        cursor = conn.execute(
+            "INSERT INTO qb_imports (client_id, filename, stored_path) VALUES (?, ?, ?)",
+            (client_id, safe_name, stored_path),
+        )
+    return cursor.lastrowid
+
+
+def get_import(conn, client_id, import_id):
+    row = conn.execute(
+        "SELECT * FROM qb_imports WHERE id = ? AND client_id = ?", (import_id, client_id)
+    ).fetchone()
+    if row is None:
+        raise NotFoundError("QuickBooks import not found.")
+    return row
+
+
+def list_imports(conn, client_id):
+    get_client(conn, client_id)
+    return conn.execute(
+        "SELECT * FROM qb_imports WHERE client_id = ? ORDER BY id DESC", (client_id,)
+    ).fetchall()
+
+
+def import_path(upload_dir: Path, stored_path: str) -> Path:
+    base = (upload_dir / "qb-imports").resolve()
+    path = (base / stored_path).resolve()
+    if base not in path.parents:
+        raise NotFoundError("Import file not found.")
+    return path
+
+
+def _suggest(name, candidates):
+    """candidates: list of (id, name). Exact CI match, else fuzzy >= 0.8."""
+    lowered = name.strip().lower()
+    for cand_id, cand_name in candidates:
+        if cand_name.strip().lower() == lowered:
+            return cand_id
+    best_id, best_ratio = None, 0.0
+    for cand_id, cand_name in candidates:
+        ratio = difflib.SequenceMatcher(None, lowered, cand_name.strip().lower()).ratio()
+        if ratio > best_ratio:
+            best_id, best_ratio = cand_id, ratio
+    return best_id if best_ratio >= 0.8 else None
+
+
+def build_preview(conn, client_id, data: bytes) -> dict:
+    doc = parse_iif(data)
+    expenses = [(e.id, e.name) for e in clients_service.list_expense_accounts(conn, client_id, include_archived=True)]
+    accounts = [(a.id, a.name) for a in clients_service.list_accounts(conn, client_id, include_archived=True)]
+    vendors = [(v.id, v.name) for v in vendors_service.list_vendors(conn, client_id, include_archived=True)]
+    customers = [(c.id, c.name) for c in customers_service.list_customers(conn, client_id, include_archived=True)]
+    methods = [(m.id, m.name) for m in lists_service.list_items(conn, client_id, "payment_method", include_archived=True)]
+    all_taxes = taxes_service.list_taxes(conn, client_id, include_archived=True)
+
+    def account_suggestion(row):
+        if row.get("ACCNTTYPE") in ("EXP", "COGS"):
+            found = _suggest(row.get("NAME", ""), expenses)
+            return ("expense_account", found) if found else ("create_expense", None)
+        if row.get("ACCNTTYPE") in ("BANK", "CCARD"):
+            found = _suggest(row.get("NAME", ""), accounts)
+            return ("account", found) if found else ("skip", None)
+        return ("skip", None)
+
+    preview = {
+        "warnings": doc.warnings,
+        "accounts": [
+            {
+                "index": i,
+                "name": r.get("NAME", ""),
+                "type": r.get("ACCNTTYPE", ""),
+                "number": r.get("ACCNUM", ""),
+                "refnum": r.get("REFNUM", ""),
+                "hidden": r.get("HIDDEN", ""),
+                "delcount": r.get("DELCOUNT", ""),
+                "suggestion": account_suggestion(r),
+            }
+            for i, r in enumerate(doc.sections.get("ACCNT", []))
+        ],
+        "customers": [
+            {
+                "index": i,
+                "name": r.get("NAME", ""),
+                "hidden": r.get("HIDDEN", ""),
+                "delcount": r.get("DELCOUNT", ""),
+                "suggestion_id": _suggest(r.get("NAME", ""), customers),
+            }
+            for i, r in enumerate(doc.sections.get("CUST", []))
+        ],
+        "vendors": [
+            {
+                "index": i,
+                "name": r.get("NAME", ""),
+                "printas": r.get("PRINTAS", ""),
+                "hidden": r.get("HIDDEN", ""),
+                "delcount": r.get("DELCOUNT", ""),
+                "suggestion_id": _suggest(r.get("NAME", ""), vendors),
+            }
+            for i, r in enumerate(doc.sections.get("VEND", []))
+        ],
+        "payment_methods": [
+            {
+                "index": i,
+                "name": r.get("NAME", ""),
+                "hidden": r.get("HIDDEN", ""),
+                "suggestion_id": _suggest(r.get("NAME", ""), methods),
+            }
+            for i, r in enumerate(doc.sections.get("PAYMETH", []))
+        ],
+        "tax_items": [],
+        "tax_codes": doc.sections.get("SALESTAXCODE", []),
+        "classes": [r.get("NAME", "") for r in doc.sections.get("CLASS", [])],
+    }
+    for i, r in enumerate(doc.sections.get("INVITEM", [])):
+        if r.get("INVITEMTYPE") != "COMPTAX":
+            continue
+        name = r.get("NAME", "")
+        lowered = name.lower()
+        role = "purchase" if "purchase" in lowered else "sales" if "sales" in lowered else ""
+        kind = "pst" if "pst" in lowered else "hst_gst" if ("gst" in lowered or "hst" in lowered) else ""
+        price_raw = r.get("PRICE", "")
+        rate_e4 = None
+        try:
+            rate_e4 = taxes_service.parse_rate_percent(price_raw) if price_raw else None
+        except ValidationError:
+            rate_e4 = None
+        suggestion_id = None
+        if kind and rate_e4 is not None:
+            for tax in all_taxes:
+                if tax.kind == kind and tax.rate_e4 == rate_e4:
+                    suggestion_id = tax.id
+                    break
+        preview["tax_items"].append(
+            {
+                "index": i,
+                "name": name,
+                "price": price_raw,
+                "account": r.get("ACCNT", ""),
+                "refnum": r.get("REFNUM", ""),
+                "role": role,
+                "kind": kind,
+                "suggestion_id": suggestion_id,
+            }
+        )
+    return preview
+
+
+def _find_by_name(conn, table, client_id, name):
+    return conn.execute(
+        f"SELECT id, archived FROM {table} WHERE client_id = ? AND name = ? COLLATE NOCASE ORDER BY id",
+        (client_id, name),
+    ).fetchone()
+
+
+def apply_import(conn, upload_dir: Path, client_id: int, import_id: int, selections: dict, specials: dict) -> sqlite3.Row:
+    batch = get_import(conn, client_id, import_id)
+    if batch["status"] == "applied":
+        raise ValidationError("This import has already been applied.")
+    data = import_path(upload_dir, batch["stored_path"]).read_bytes()
+    doc = parse_iif(data)
+    created = linked = skipped = 0
+
+    def choice(prefix, idx):
+        return str(selections.get(f"{prefix}_{idx}", "skip")).strip()
+
+    with conn:
+        for i, r in enumerate(doc.sections.get("ACCNT", [])):
+            value = choice("acc", i)
+            if value == "skip" or r.get("DELCOUNT") in ("0",) and value == "skip":
+                skipped += 1
+                continue
+            if r.get("DELCOUNT") and r.get("DELCOUNT") != "0":
+                skipped += 1
+                continue
+            if value == "create_expense":
+                existing = _find_by_name(conn, "expense_accounts", client_id, r["NAME"])
+                if existing is not None:
+                    entity_id = existing["id"]
+                    if existing["archived"]:
+                        conn.execute("UPDATE expense_accounts SET archived = 0 WHERE id = ?", (entity_id,))
+                else:
+                    entity_id = clients_service.create_expense_account(conn, client_id, r["NAME"])
+                    created += 1
+                kind = "expense_account"
+            elif value.startswith("expense:"):
+                kind, entity_id = "expense_account", int(value.split(":", 1)[1])
+            elif value.startswith("account:"):
+                kind, entity_id = "account", int(value.split(":", 1)[1])
+            else:
+                skipped += 1
+                continue
+            # Inline upsert (avoid nested transaction issues with service helper)
+            conn.execute(
+                "INSERT INTO qb_links (client_id, entity_kind, entity_id, qb_name, qb_refnum, qb_type, qb_number) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT (client_id, entity_kind, COALESCE(entity_id, -1), role) "
+                "DO UPDATE SET qb_name = excluded.qb_name, qb_refnum = excluded.qb_refnum, "
+                "qb_type = excluded.qb_type, qb_number = excluded.qb_number, updated_at = datetime('now')",
+                (client_id, kind, entity_id, r.get("NAME", ""), r.get("REFNUM", ""), r.get("ACCNTTYPE", ""), r.get("ACCNUM", "")),
+            )
+            linked += 1
+
+        for i, r in enumerate(doc.sections.get("CUST", [])):
+            if r.get("DELCOUNT") and r.get("DELCOUNT") != "0":
+                skipped += 1
+                continue
+            value = choice("cust", i)
+            if value == "skip":
+                skipped += 1
+                continue
+            if value == "create":
+                existing = _find_by_name(conn, "customers", client_id, r["NAME"])
+                if existing is not None:
+                    entity_id = existing["id"]
+                else:
+                    entity_id = customers_service.create_customer(conn, client_id, r["NAME"])
+                    created += 1
+            else:
+                entity_id = int(value.split(":", 1)[1])
+            conn.execute(
+                "INSERT INTO qb_links (client_id, entity_kind, entity_id, qb_name, qb_refnum) VALUES (?, 'customer', ?, ?, ?) "
+                "ON CONFLICT (client_id, entity_kind, COALESCE(entity_id, -1), role) "
+                "DO UPDATE SET qb_name = excluded.qb_name, qb_refnum = excluded.qb_refnum, updated_at = datetime('now')",
+                (client_id, entity_id, r.get("NAME", ""), r.get("REFNUM", "")),
+            )
+            if r.get("HIDDEN") == "Y":
+                conn.execute("UPDATE customers SET archived = 1 WHERE id = ?", (entity_id,))
+            linked += 1
+
+        for i, r in enumerate(doc.sections.get("VEND", [])):
+            if r.get("DELCOUNT") and r.get("DELCOUNT") != "0":
+                skipped += 1
+                continue
+            value = choice("vend", i)
+            if value == "skip":
+                skipped += 1
+                continue
+            if value == "create":
+                existing = _find_by_name(conn, "vendors", client_id, r["NAME"])
+                if existing is not None:
+                    entity_id = existing["id"]
+                else:
+                    entity_id = vendors_service.create_vendor(conn, client_id, r["NAME"], None)
+                    created += 1
+            else:
+                entity_id = int(value.split(":", 1)[1])
+            conn.execute(
+                "INSERT INTO qb_links (client_id, entity_kind, entity_id, qb_name, qb_refnum) VALUES (?, 'vendor', ?, ?, ?) "
+                "ON CONFLICT (client_id, entity_kind, COALESCE(entity_id, -1), role) "
+                "DO UPDATE SET qb_name = excluded.qb_name, qb_refnum = excluded.qb_refnum, updated_at = datetime('now')",
+                (client_id, entity_id, r.get("NAME", ""), r.get("REFNUM", "")),
+            )
+            printas = (r.get("PRINTAS") or "").strip()
+            if printas and printas.lower() != r["NAME"].strip().lower():
+                try:
+                    vendors_service.add_alias(conn, client_id, entity_id, printas.upper())
+                except ValidationError:
+                    pass
+            if r.get("HIDDEN") == "Y":
+                conn.execute("UPDATE vendors SET archived = 1 WHERE id = ?", (entity_id,))
+            linked += 1
+
+        for i, r in enumerate(doc.sections.get("PAYMETH", [])):
+            value = choice("paymeth", i)
+            if value == "skip":
+                skipped += 1
+                continue
+            if value == "create":
+                existing = _find_by_name(conn, "payment_methods", client_id, r["NAME"])
+                if existing is not None:
+                    entity_id = existing["id"]
+                else:
+                    entity_id = lists_service.create_item(conn, client_id, "payment_method", r["NAME"])
+                    created += 1
+            else:
+                entity_id = int(value.split(":", 1)[1])
+            conn.execute(
+                "INSERT INTO qb_links (client_id, entity_kind, entity_id, qb_name, qb_refnum) VALUES (?, 'payment_method', ?, ?, ?) "
+                "ON CONFLICT (client_id, entity_kind, COALESCE(entity_id, -1), role) "
+                "DO UPDATE SET qb_name = excluded.qb_name, qb_refnum = excluded.qb_refnum, updated_at = datetime('now')",
+                (client_id, entity_id, r.get("NAME", ""), r.get("REFNUM", "")),
+            )
+            if r.get("HIDDEN") == "Y":
+                conn.execute("UPDATE payment_methods SET archived = 1 WHERE id = ?", (entity_id,))
+            linked += 1
+
+        tax_items = [r for r in doc.sections.get("INVITEM", []) if r.get("INVITEMTYPE") == "COMPTAX"]
+        for j, r in enumerate(tax_items):
+            value = choice("taxitem", j)
+            role = str(selections.get(f"taxrole_{j}", "")).strip()
+            if value == "skip" or not value.startswith("tax:"):
+                skipped += 1
+                continue
+            tax_id = int(value.split(":", 1)[1])
+            conn.execute(
+                "INSERT INTO qb_links (client_id, entity_kind, entity_id, qb_name, qb_refnum, qb_type, qb_number, role) "
+                "VALUES (?, 'tax_item', ?, ?, ?, 'COMPTAX', ?, ?) "
+                "ON CONFLICT (client_id, entity_kind, COALESCE(entity_id, -1), role) "
+                "DO UPDATE SET qb_name = excluded.qb_name, qb_refnum = excluded.qb_refnum, "
+                "qb_number = excluded.qb_number, updated_at = datetime('now')",
+                (client_id, tax_id, r.get("NAME", ""), r.get("REFNUM", ""), r.get("PRICE", ""), role),
+            )
+            linked += 1
+
+        for code_row in doc.sections.get("SALESTAXCODE", []):
+            code = (code_row.get("CODE") or "").strip()
+            if code:
+                conn.execute(
+                    "INSERT INTO qb_links (client_id, entity_kind, entity_id, qb_name, qb_refnum, role) "
+                    "VALUES (?, 'tax_code', NULL, ?, ?, ?) "
+                    "ON CONFLICT (client_id, entity_kind, COALESCE(entity_id, -1), role) "
+                    "DO UPDATE SET qb_name = excluded.qb_name, updated_at = datetime('now')",
+                    (client_id, code, code_row.get("REFNUM", ""), f"code_{code}"),
+                )
+
+        for r in doc.sections.get("CLASS", []):
+            name = (r.get("NAME") or "").strip()
+            if name:
+                conn.execute(
+                    "INSERT OR IGNORE INTO qb_links (client_id, entity_kind, entity_id, qb_name, qb_refnum) "
+                    "VALUES (?, 'class', NULL, ?, ?)",
+                    (client_id, name, r.get("REFNUM", "")),
+                )
+
+        for role, qb_name in specials.items():
+            if role in SPECIAL_ROLES and qb_name:
+                kind = "vendor" if role == "tax_vendor" else "special"
+                conn.execute(
+                    "INSERT INTO qb_links (client_id, entity_kind, entity_id, qb_name, role) "
+                    "VALUES (?, ?, NULL, ?, ?) "
+                    "ON CONFLICT (client_id, entity_kind, COALESCE(entity_id, -1), role) "
+                    "DO UPDATE SET qb_name = excluded.qb_name, updated_at = datetime('now')",
+                    (client_id, kind, qb_name.strip(), role if kind == "special" else ""),
+                )
+
+        conn.execute(
+            "UPDATE qb_imports SET status = 'applied', created_count = ?, linked_count = ?, "
+            "skipped_count = ?, applied_at = datetime('now') WHERE id = ?",
+            (created, linked, skipped, import_id),
+        )
+    return get_import(conn, client_id, import_id)
+
+
+def _link_name(conn, client_id, kind, entity_id, role=""):
+    row = find_link(conn, client_id, kind, entity_id, role)
+    return row["qb_name"] if row else None
+
+
+def _special_name(conn, client_id, role):
+    row = find_special(conn, client_id, role)
+    return row["qb_name"] if row else None
+
+
+def generate_blocks(conn, client_id, statement_id):
+    statement = get_statement(conn, client_id, statement_id)
+    account_type_row = conn.execute(
+        "SELECT account_type FROM accounts WHERE id = ?", (statement.account_id,)
+    ).fetchone()
+    account_type = account_type_row["account_type"]
+    rows = conn.execute(
+        "SELECT t.*, ht.rate_e4 AS hst_rate, pt.rate_e4 AS pst_rate FROM transactions t "
+        "LEFT JOIN taxes ht ON ht.id = t.hst_gst_tax_id "
+        "LEFT JOIN taxes pt ON pt.id = t.pst_tax_id "
+        "WHERE t.statement_id = ? ORDER BY t.txn_date, t.id",
+        (statement_id,),
+    ).fetchall()
+    missing: list[str] = []
+    warnings: list[str] = []
+    blocks: list[TxnBlock] = []
+
+    def require_name(kind, entity_id, role, label):
+        name = _link_name(conn, client_id, kind, entity_id, role) if entity_id else None
+        if not name:
+            missing.append(f"Link needed: {label}")
+        return name or ""
+
+    statement_account = require_name("account", statement.account_id, "", "statement account")
+    tax_vendor = _special_name(conn, client_id, "tax_vendor") or ""
+
+    def tax_code_for(hst_id, pst_id):
+        if hst_id and pst_id:
+            role = "code_S"
+        elif hst_id:
+            role = "code_G"
+        elif pst_id:
+            role = "code_P"
+        else:
+            return ""
+        row = find_link(conn, client_id, "tax_code", None, role)
+        if not row:
+            missing.append(f"Link needed: sales tax code ({role})")
+            return ""
+        return row["qb_name"]
+
+    def tax_splits(row, total_cents, factor, variant, memo):
+        splits = []
+        subtotal, hst_amt, pst_amt = split_tax_amounts(
+            total_cents, row["hst_rate"], row["pst_rate"]
+        )
+        code = tax_code_for(row["hst_gst_tax_id"], row["pst_tax_id"])
+        for tax_id, amount, role in (
+            (row["hst_gst_tax_id"], hst_amt, "gst_hst_payable"),
+            (row["pst_tax_id"], pst_amt, "pst_payable"),
+        ):
+            if tax_id is None or amount == 0:
+                continue
+            item_name = _link_name(conn, client_id, "tax_item", tax_id, variant)
+            if not item_name:
+                missing.append(
+                    f"Link needed: QB tax item ({variant}) for tax #{tax_id} on transaction {row['id']}"
+                )
+                continue
+            payable = _special_name(conn, client_id, role)
+            if not payable:
+                missing.append(f"Link needed: {role} account")
+                continue
+            tax_row = taxes_service.get_tax(conn, client_id, tax_id)
+            splits.append(
+                {
+                    "account": payable,
+                    "name": tax_vendor,
+                    "amount_cents": factor * amount,
+                    "memo": memo,
+                    "invitem": item_name,
+                    "price": f"{tax_row.rate_percent}%",
+                    "taxcode": code,
+                }
+            )
+        return subtotal, splits
+
+    for row in rows:
+        memo = f"{row['description']} IBK#{row['id']}".strip()[:500]
+        docnum = row["cheque_no"] or ""
+        total = row["amount_cents"]
+        direction = row["direction"]
+        ttype = row["txn_type"]
+        if ttype == "expense":
+            vendor_name = ""
+            if row["vendor_id"] is not None:
+                vendor_name = require_name(
+                    "vendor", row["vendor_id"], "", f"vendor for transaction {row['id']}"
+                )
+            exp_name = require_name(
+                "expense_account",
+                row["expense_account_id"],
+                "",
+                f"expense account for transaction {row['id']}",
+            )
+            factor = 1 if direction == "debit" else -1
+            subtotal, tax_lines = tax_splits(row, total, factor, "purchase", memo)
+            splits = [
+                {"account": exp_name, "name": vendor_name, "amount_cents": factor * subtotal, "memo": memo}
+            ] + tax_lines
+            if direction == "debit":
+                trns_type = "CHECK" if account_type == "Bank" else "CREDIT CARD"
+                trns_amount = -total
+            else:
+                trns_type = "DEPOSIT" if account_type == "Bank" else "CCARD REFUND"
+                trns_amount = total
+            blocks.append(TxnBlock(trns_type, row["txn_date"], statement_account, vendor_name, trns_amount, splits, docnum, memo))
+        elif ttype == "deposit":
+            income_name = require_name(
+                "deposit_type", row["deposit_type_id"], "", f"deposit type for transaction {row['id']}"
+            )
+            subtotal, tax_lines = tax_splits(row, total, -1, "sales", memo)
+            splits = [
+                {"account": income_name, "name": "", "amount_cents": -subtotal, "memo": memo}
+            ] + tax_lines
+            blocks.append(TxnBlock("DEPOSIT", row["txn_date"], statement_account, "", total, splits, docnum, memo))
+        elif ttype == "receivable":
+            customer_name = require_name(
+                "customer", row["customer_id"], "", f"customer for transaction {row['id']}"
+            )
+            method_name = require_name(
+                "payment_method", row["payment_method_id"], "", f"payment method for transaction {row['id']}"
+            )
+            undeposited = _special_name(conn, client_id, "undeposited_funds") or ""
+            if not undeposited:
+                missing.append("Link needed: Undeposited Funds account")
+            ar_name = _special_name(conn, client_id, "accounts_receivable") or ""
+            if not ar_name:
+                missing.append("Link needed: Accounts Receivable account")
+            if row["hst_gst_tax_id"] or row["pst_tax_id"]:
+                warnings.append(f"Transaction {row['id']}: taxes on a receivable are not exported (payment applied to customer only).")
+            splits = [
+                {
+                    "account": ar_name,
+                    "name": customer_name,
+                    "amount_cents": -total,
+                    "memo": memo,
+                    "paymeth": method_name,
+                }
+            ]
+            blocks.append(TxnBlock("PAYMENT", row["txn_date"], undeposited, customer_name, total, splits, docnum, memo))
+        elif ttype == "payment":
+            from_name = require_name(
+                "account", row["from_account_id"], "", f"from account for transaction {row['id']}"
+            )
+            splits = [
+                {"account": statement_account, "name": "", "amount_cents": total, "memo": memo}
+            ]
+            blocks.append(TxnBlock("TRANSFER", row["txn_date"], from_name, "", -total, splits, docnum, memo))
+
+    # Dedupe missing while preserving order
+    seen = set()
+    unique_missing = []
+    for item in missing:
+        if item not in seen:
+            seen.add(item)
+            unique_missing.append(item)
+    return blocks, unique_missing, warnings, [r["id"] for r in rows]
+
+
+def create_qb_export(conn, upload_dir: Path, client_id: int, statement_id: int):
+    statement = get_statement(conn, client_id, statement_id)
+    blocks, missing, warnings, txn_ids = generate_blocks(conn, client_id, statement_id)
+    if missing:
+        raise ValidationError("Missing QuickBooks links: " + "; ".join(missing))
+    if not blocks:
+        raise ValidationError("This statement has no transactions to export.")
+    date_format = get_date_format(conn, client_id)
+    data = render_iif(blocks, date_format)
+    already = conn.execute(
+        "SELECT COUNT(*) FROM transactions WHERE statement_id = ? AND qb_exported_at IS NOT NULL",
+        (statement_id,),
+    ).fetchone()[0]
+    if already:
+        warnings.append(f"{already} transaction(s) on this statement were already exported; importing again into QuickBooks will duplicate them.")
+    export_dir = upload_dir / "exports"
+    export_dir.mkdir(parents=True, exist_ok=True)
+    stored_path = f"{client_id}/{uuid.uuid4().hex}.iif"
+    final = export_dir / stored_path
+    final.parent.mkdir(parents=True, exist_ok=True)
+    final.write_bytes(data)
+    stem = Path(statement.original_filename).stem or "statement"
+    safe = "".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in stem).strip("-") or "statement"
+    try:
+        with conn:
+            cursor = conn.execute(
+                "INSERT INTO qb_exports (client_id, statement_id, filename, stored_path, row_count) VALUES (?, ?, ?, ?, ?)",
+                (client_id, statement_id, f"{safe}-qb.iif", stored_path, len(blocks)),
+            )
+            export_id = cursor.lastrowid
+            filename = f"{safe}-qb-{export_id}.iif"
+            conn.execute("UPDATE qb_exports SET filename = ? WHERE id = ?", (filename, export_id))
+            conn.executemany(
+                "UPDATE transactions SET qb_exported_at = datetime('now'), qb_batch_id = ? WHERE id = ?",
+                [(export_id, tid) for tid in txn_ids],
+            )
+    except BaseException:
+        final.unlink(missing_ok=True)
+        raise
+    record = conn.execute("SELECT * FROM qb_exports WHERE id = ?", (export_id,)).fetchone()
+    return record, warnings
+
+
+def list_qb_exports(conn, client_id, statement_id=None):
+    get_client(conn, client_id)
+    if statement_id is not None:
+        return conn.execute(
+            "SELECT * FROM qb_exports WHERE client_id = ? AND statement_id = ? ORDER BY id DESC",
+            (client_id, statement_id),
+        ).fetchall()
+    return conn.execute(
+        "SELECT * FROM qb_exports WHERE client_id = ? ORDER BY id DESC", (client_id,)
+    ).fetchall()
+
+
+def get_qb_export(conn, client_id, export_id):
+    row = conn.execute(
+        "SELECT * FROM qb_exports WHERE id = ? AND client_id = ?", (export_id, client_id)
+    ).fetchone()
+    if row is None:
+        raise NotFoundError("QuickBooks export not found.")
+    return row
+
+
+def qb_export_path(upload_dir: Path, record) -> Path:
+    base = (upload_dir / "exports").resolve()
+    path = (base / record["stored_path"]).resolve()
+    if base not in path.parents:
+        raise NotFoundError("Export file not found.")
+    return path

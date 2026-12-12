@@ -33,6 +33,7 @@
 - **Currency** defaults to CAD. It's read from the document when present, and can be overridden per account or statement.
 - **Cheques** can be single or several per page, as standalone uploads or pages inside a statement PDF. Each cheque front becomes one transaction; backs are ignored. The amount in words is cross-checked against the numerals, and unreadable fields are flagged for review.
 - **Matching** precedence: manual assignment, then alias/name rules, then embedding guesses. Vendors/expense accounts are matched on Expenses; customers/payment methods on Receivables (customers are per-client records with aliases, managed from the client overview card). Deposit types and payment methods also auto-assign from per-item keywords managed on Statement settings. Embedding guesses require at least 65% confidence; below that the field stays blank. Embedding candidates are names and aliases plus descriptions from previous matchings on other statements, with previous manual matchings taking precedence over any name/alias/other-history match at or over the floor. Manual corrections learn the description as a vendor/customer alias and are never overwritten by a rematch. Low-score guesses and possible refunds are flagged for review, not silently accepted.
+- **QuickBooks:** Desktop 2024 via IIF is the primary QB channel. QB lists are imported into IBK (accounts, vendors, customers, payment methods, sales tax codes, COMPTAX tax items) and linked per client (`qb_links`); QB's IIF export is lists-only. Transactions flow IBK → QB as balanced IIF (`TRNS`/`SPL`/`ENDTRNS`) per statement: Expense as CHECK/CREDIT CARD (bank/credit debits), refunds as DEPOSIT/CCARD REFUND, Deposit as DEPOSIT, Receivable as a PAYMENT into Undeposited Funds applied to the customer (no invoice/A/R records worked in IBK; depositing and A/R application happen in QB), Payment as TRANSFER from the From Account. Taxes export as QB tax-item splits (purchase items for expenses, sales items for deposits; receivables export gross to A/R). Exports require links for every QB account/entity used and mark transactions exported (QB IIF import does not de-duplicate).
 - **Running the app:** `uv run ibk --config ./testing/config.toml`. Default host `127.0.0.1`, port `8888`.
 - Never commit real config files, uploads, or databases. `testing/` holds the test database and dev config.
 
@@ -59,8 +60,8 @@
 
 1. **0.1.0:** core app (clients, vendors, expense accounts, upload, OCR, matching, CSV export)
 2. **0.2.0:** review additions (add vendor/expense from dropdowns, bank refund classification)
-3. **0.3.0:** QuickBooks Desktop import (qbXML read queries, IIF fallback)
-4. **0.4.0:** two-way QuickBooks Desktop sync
+3. **0.3.0:** QuickBooks Desktop via IIF — lists import into IBK and transaction export to QB (implemented unreleased; qbXML read queries deferred)
+4. **0.4.0:** two-way QuickBooks Desktop sync (qbXML/Web Connector)
 5. **0.5.0:** QuickBooks Online API
 6. **Refinement and 1.0:** feedback-driven changes, then multi-user with login
 

@@ -14,13 +14,14 @@ def test_migrate_creates_schema_and_records_version(tmp_path):
     finally:
         connection.close()
 
-    assert applied == 13
+    assert applied == 14
     assert "app_info" in tables
     assert {"clients", "accounts", "expense_accounts", "vendors", "vendor_aliases"} <= tables
     assert {"statements", "jobs", "statement_periods", "transactions", "extraction_pages", "payment_keywords", "embeddings", "exports"} <= tables
     assert {"return_keywords", "suppressed_keywords", "taxes"} <= tables
     assert {"customers", "customer_aliases", "deposit_types", "payment_methods", "deposit_type_keywords", "payment_method_keywords", "deposit_keywords", "receivable_keywords"} <= tables
-    assert versions == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+    assert {"qb_links", "qb_settings", "qb_imports", "qb_exports"} <= tables
+    assert versions == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
 
 
 def test_migrate_is_idempotent(tmp_path):
@@ -33,8 +34,8 @@ def test_migrate_is_idempotent(tmp_path):
     finally:
         connection.close()
 
-    assert applied == 13
-    assert count == 13
+    assert applied == 14
+    assert count == 14
 
 
 def test_migration_13_backfills_types_and_seeds_lists(tmp_path):
