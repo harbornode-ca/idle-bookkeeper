@@ -50,9 +50,10 @@
 
 `MAJOR.MINOR.PATCH` (for example, 1.0.2). The version lives in `pyproject.toml` and `src/ibk/__init__.py`, and both must match.
 
-- Every completed milestone bumps the patch version by 1 (for example, 0.0.2 → 0.0.3), in the same commit as the milestone.
-- Exception: the core-app release (M9) is version `0.1.0`, tagged `rc-0.1.0`, not the next patch number.
-- `version-history.md` gets a heading for each version, with the milestone's changes under it.
+- The version is **not** changed for ordinary changes. Completed changes are committed and pushed to git as-is, at the current version.
+- The version changes only when the user instructs a release. At that point, bump the patch version by 1 (or the instructed version) in the same commit, update `pyproject.toml`, `src/ibk/__init__.py`, and the `compose.yaml` image tag together, tag `vX.Y.Z`, push the branch and tag, and build/publish the Docker image with the new version. Otherwise leave the Docker image alone: no tag and no image rebuild.
+- Exception: the core-app release (M9) was version `0.1.0`, tagged `rc-0.1.0`, not the next patch number.
+- `version-history.md` gets a heading for each released version, with the changes since the previous release under it.
 
 ## Phases
 
