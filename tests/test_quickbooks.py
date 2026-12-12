@@ -213,6 +213,8 @@ def test_quickbooks_page_and_import_flow(http, tmp_path):
     preview = http.get("/clients/1/quickbooks?preview=1")
     assert "Office Supplies New" in preview.text
     assert "GST On Purchase 5%" in preview.text
+    assert ">Create IBK account</option>" in preview.text
+    assert 'name="acc_last4_0"' in preview.text
     # Pinned bar: export form on the left, Apply Import (preview form) on the right.
     assert 'class="sticky-actions qb-actions"' in preview.text
     assert 'id="qb-export-form"' in preview.text
@@ -268,6 +270,46 @@ def test_apply_import_duplicate_qb_name_conflict_is_validation_error(conn, clien
             {},
         )
     assert qb.get_import(conn, client_id, batch_id)["status"] == "pending"
+
+
+def test_apply_import_creates_bank_account(conn, client_id, tmp_path):
+    batch_id = qb.store_import(conn, tmp_path, client_id, "qb.iif", FIXTURE.read_bytes())
+
+    with pytest.raises(ValidationError, match="last 4 digits"):
+        qb.apply_import(conn, tmp_path, client_id, batch_id, {"acc_0": "create_account"}, {})
+    assert qb.get_import(conn, client_id, batch_id)["status"] == "pending"
+
+    batch = qb.apply_import(
+        conn, tmp_path, client_id, batch_id,
+        {"acc_0": "create_account", "acc_last4_0": "7888"},
+        {},
+    )
+
+    assert batch["status"] == "applied"
+    accounts = clients_service.list_accounts(conn, client_id)
+    created = [a for a in accounts if a.name == "Chequing"]
+    assert len(created) == 1
+    assert created[0].account_type == "Bank" and created[0].last4 == "7888"
+    link = qb.find_link(conn, client_id, "account", created[0].id)
+    assert link["qb_name"] == "Chequing" and link["qb_type"] == "BANK"
+
+
+def test_apply_import_creates_credit_account_for_ccard(conn, client_id, tmp_path):
+    data = (
+        "!ACCNT\tNAME\tREFNUM\tACCNTTYPE\tACCNUM\tBANKNUM\tHIDDEN\tDELCOUNT\n"
+        "ACCNT\tVisa Card\t13\tCCARD\t2052\t9012\tN\t0\n"
+    ).encode("cp1252")
+    batch_id = qb.store_import(conn, tmp_path, client_id, "card.iif", data)
+
+    qb.apply_import(
+        conn, tmp_path, client_id, batch_id,
+        {"acc_0": "create_account", "acc_last4_0": "9012"},
+        {},
+    )
+
+    account = clients_service.list_accounts(conn, client_id)[0]
+    assert account.name == "Visa Card"
+    assert account.account_type == "Credit" and account.last4 == "9012"
 
 
 def test_special_name_fallback_for_manually_linked_tax_vendor(conn, client_id):

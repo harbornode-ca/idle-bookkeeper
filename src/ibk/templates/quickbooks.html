@@ -100,11 +100,15 @@
                             </optgroup>
                             {% endif %}
                             {% if row.type in ("BANK", "CCARD") %}
+                            <option value="create_account">Create IBK account</option>
                             <optgroup label="IBK accounts">
                                 {% for a in accounts %}<option value="account:{{ a.id }}" {% if row.suggestion[0] == "account" and row.suggestion[1] == a.id %}selected{% endif %}>{{ a.name }} ({{ a.last4 }})</option>{% endfor %}
                             </optgroup>
                             {% endif %}
                         </select>
+                        {% if row.type in ("BANK", "CCARD") %}
+                        <input name="acc_last4_{{ row.index }}" maxlength="4" size="4" inputmode="numeric" placeholder="Last 4" value="{{ row.banknum if row.banknum|length == 4 else '' }}" aria-label="Last 4 digits for new IBK account">
+                        {% endif %}
                     </td>
                 </tr>
                 {% endfor %}

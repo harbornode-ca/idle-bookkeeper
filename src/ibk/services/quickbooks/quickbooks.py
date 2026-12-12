@@ -243,6 +243,7 @@ def build_preview(conn, client_id, data: bytes) -> dict:
                 "refnum": r.get("REFNUM", ""),
                 "hidden": r.get("HIDDEN", ""),
                 "delcount": r.get("DELCOUNT", ""),
+                "banknum": r.get("BANKNUM", ""),
                 "suggestion": account_suggestion(r),
             }
             for i, r in enumerate(doc.sections.get("ACCNT", []))
@@ -361,6 +362,28 @@ def _apply_import_inner(conn, upload_dir: Path, client_id: int, import_id: int, 
                 kind = "expense_account"
             elif value.startswith("expense:"):
                 kind, entity_id = "expense_account", int(value.split(":", 1)[1])
+            elif value == "create_account":
+                last4 = str(selections.get(f"acc_last4_{i}", "") or "").strip()
+                if not (len(last4) == 4 and last4.isdigit()):
+                    raise ValidationError(
+                        f"Enter the last 4 digits for the new IBK account '{r.get('NAME', '')}'."
+                    )
+                existing = _find_by_name(conn, "accounts", client_id, r["NAME"])
+                if existing is not None:
+                    entity_id = existing["id"]
+                    if existing["archived"]:
+                        conn.execute("UPDATE accounts SET archived = 0 WHERE id = ?", (entity_id,))
+                else:
+                    entity_id = clients_service.create_account(
+                        conn,
+                        client_id,
+                        r["NAME"],
+                        "Bank" if r.get("ACCNTTYPE") == "BANK" else "Credit",
+                        "CAD",
+                        last4,
+                    )
+                    created += 1
+                kind = "account"
             elif value.startswith("account:"):
                 kind, entity_id = "account", int(value.split(":", 1)[1])
             else:
