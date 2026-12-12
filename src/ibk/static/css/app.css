@@ -173,6 +173,11 @@ td.actions form button {
     color: var(--pico-ins-color);
 }
 
+.qb-unlinked {
+    color: var(--pico-del-color);
+    font-weight: 600;
+}
+
 .inline-form {
     display: inline;
 }

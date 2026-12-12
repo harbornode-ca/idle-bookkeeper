@@ -29,6 +29,7 @@
         <tr>
             <th>Name</th>
             <th>Number</th>
+            <th>QuickBooks account</th>
             <th>Status</th>
             <th class="actions"></th>
         </tr>
@@ -38,6 +39,7 @@
         <tr>
             <td>{{ expense.name }}</td>
             <td>{{ expense.t2125_line or "Custom" }}</td>
+            <td>{% if qb_links.get(expense.id) %}{{ qb_links[expense.id] }}{% else %}<span class="qb-unlinked">Not linked</span>{% endif %}</td>
             <td>{% if expense.archived %}Archived{% else %}Active{% endif %}</td>
             <td class="actions">
                 <form method="post" action="/clients/{{ client.id }}/expense-accounts/{{ expense.id }}/{{ 'restore' if expense.archived else 'archive' }}">
@@ -85,6 +87,17 @@
             <label>Name
                 <input name="name" value="{{ expense.name }}" required maxlength="120">
             </label>
+            <label>QuickBooks account
+                <select name="qb_name">
+                    <option value="">None</option>
+                    {% for qb_name in qb_options[expense.id] %}
+                    <option value="{{ qb_name }}" {% if qb_name == qb_links.get(expense.id) %}selected{% endif %}>{{ qb_name }}</option>
+                    {% endfor %}
+                </select>
+            </label>
+            {% if not qb_imported %}
+            <small>Import a QuickBooks file on the QuickBooks page to choose an account.</small>
+            {% endif %}
             <footer class="dialog-actions">
                 <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
                 <button type="submit">Save expense account</button>

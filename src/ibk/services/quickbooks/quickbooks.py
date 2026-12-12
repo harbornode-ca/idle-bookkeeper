@@ -158,6 +158,80 @@ def delete_link(conn, client_id, link_id) -> None:
         raise NotFoundError("Link not found.")
 
 
+def imported_expense_accounts(conn, upload_dir: Path, client_id) -> list[dict]:
+    get_client(conn, client_id)
+    found: dict[str, dict] = {}
+    for batch in list_imports(conn, client_id):
+        path = import_path(upload_dir, batch["stored_path"])
+        if not path.exists():
+            continue
+        doc = parse_iif(path.read_bytes())
+        for r in doc.sections.get("ACCNT", []):
+            name = (r.get("NAME") or "").strip()
+            if r.get("ACCNTTYPE") not in ("EXP", "COGS") or not name:
+                continue
+            if r.get("HIDDEN") == "Y" or (r.get("DELCOUNT") and r.get("DELCOUNT") != "0"):
+                continue
+            found.setdefault(
+                name.lower(),
+                {
+                    "name": name,
+                    "refnum": r.get("REFNUM", ""),
+                    "type": r.get("ACCNTTYPE", ""),
+                    "number": r.get("ACCNUM", ""),
+                },
+            )
+    return sorted(found.values(), key=lambda account: account["name"].lower())
+
+
+def expense_account_links(conn, client_id) -> dict[int, str]:
+    rows = conn.execute(
+        "SELECT entity_id, qb_name FROM qb_links WHERE client_id = ? "
+        "AND entity_kind = 'expense_account' AND role = '' AND entity_id IS NOT NULL",
+        (client_id,),
+    ).fetchall()
+    return {row["entity_id"]: row["qb_name"] for row in rows}
+
+
+def check_expense_account_link(conn, upload_dir: Path, client_id, expense_account_id, qb_name) -> None:
+    qb_name = (qb_name or "").strip()
+    if not qb_name:
+        return
+    current = find_link(conn, client_id, "expense_account", expense_account_id)
+    if current is not None and current["qb_name"].lower() == qb_name.lower():
+        return
+    imported = {a["name"].lower() for a in imported_expense_accounts(conn, upload_dir, client_id)}
+    if qb_name.lower() not in imported:
+        raise ValidationError("Choose a QuickBooks expense account from the imported lists.")
+    taken = conn.execute(
+        "SELECT entity_id FROM qb_links WHERE client_id = ? AND entity_kind = 'expense_account' "
+        "AND role = '' AND qb_name = ? COLLATE NOCASE",
+        (client_id, qb_name),
+    ).fetchone()
+    if taken is not None and taken["entity_id"] != expense_account_id:
+        raise ValidationError(f"'{qb_name}' is already linked to a different expense account.")
+
+
+def set_expense_account_link(conn, upload_dir: Path, client_id, expense_account_id, qb_name) -> None:
+    check_expense_account_link(conn, upload_dir, client_id, expense_account_id, qb_name)
+    qb_name = (qb_name or "").strip()
+    current = find_link(conn, client_id, "expense_account", expense_account_id)
+    if not qb_name:
+        if current is not None:
+            delete_link(conn, client_id, current["id"])
+        return
+    if current is not None and current["qb_name"].lower() == qb_name.lower():
+        return
+    account = next(
+        a for a in imported_expense_accounts(conn, upload_dir, client_id)
+        if a["name"].lower() == qb_name.lower()
+    )
+    upsert_link(
+        conn, client_id, "expense_account", expense_account_id,
+        account["name"], account["refnum"], account["type"], account["number"],
+    )
+
+
 def store_import(conn, upload_dir: Path, client_id: int, filename: str, data: bytes) -> int:
     get_client(conn, client_id)
     doc = parse_iif(data)

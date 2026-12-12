@@ -317,3 +317,41 @@ def test_special_name_fallback_for_manually_linked_tax_vendor(conn, client_id):
     qb.upsert_link(conn, client_id, "vendor", vendor, "Receiver General", role="tax_vendor")
 
     assert qb._special_name(conn, client_id, "tax_vendor") == "Receiver General"
+
+
+def test_expense_account_link_set_change_and_clear(conn, client_id, tmp_path):
+    qb.store_import(conn, tmp_path, client_id, "qb.iif", FIXTURE.read_bytes())
+    first = clients_service.create_expense_account(conn, client_id, "Supplies")
+    second = clients_service.create_expense_account(conn, client_id, "Office")
+
+    assert [a["name"] for a in qb.imported_expense_accounts(conn, tmp_path, client_id)] == [
+        "Office Supplies New"
+    ]
+
+    qb.set_expense_account_link(conn, tmp_path, client_id, first, "Office Supplies New")
+    assert qb.expense_account_links(conn, client_id) == {first: "Office Supplies New"}
+    link = qb.find_link(conn, client_id, "expense_account", first)
+    assert (link["qb_refnum"], link["qb_type"], link["qb_number"]) == ("36", "EXP", "6790")
+
+    with pytest.raises(ValidationError, match="already linked"):
+        qb.set_expense_account_link(conn, tmp_path, client_id, second, "office supplies new")
+
+    qb.set_expense_account_link(conn, tmp_path, client_id, first, "")
+    assert qb.expense_account_links(conn, client_id) == {}
+
+
+def test_expense_account_link_rejects_names_not_in_imports(conn, client_id, tmp_path):
+    expense = clients_service.create_expense_account(conn, client_id, "Supplies")
+    qb.store_import(conn, tmp_path, client_id, "qb.iif", FIXTURE.read_bytes())
+
+    with pytest.raises(ValidationError, match="imported lists"):
+        qb.set_expense_account_link(conn, tmp_path, client_id, expense, "Made Up Account")
+    assert qb.expense_account_links(conn, client_id) == {}
+
+
+def test_expense_account_link_ignores_non_expense_accounts(conn, client_id, tmp_path):
+    expense = clients_service.create_expense_account(conn, client_id, "Supplies")
+    qb.store_import(conn, tmp_path, client_id, "qb.iif", FIXTURE.read_bytes())
+
+    with pytest.raises(ValidationError, match="imported lists"):
+        qb.set_expense_account_link(conn, tmp_path, client_id, expense, "Chequing")

@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -168,3 +170,62 @@ def test_missing_client_action_is_not_found(client):
     )
 
     assert response.status_code == 404
+
+
+QB_FIXTURE = Path(__file__).parent / "fixtures" / "qb_lists.iif"
+
+
+def import_qb_lists(client):
+    return client.post(
+        "/clients/1/quickbooks/import",
+        files={"file": ("qb_lists.iif", QB_FIXTURE.read_bytes(), "application/octet-stream")},
+        follow_redirects=False,
+    )
+
+
+def test_expense_page_flags_accounts_without_quickbooks_link(client):
+    create_client(client)
+
+    text = client.get("/clients/1/expense-accounts").text
+
+    assert "<th>QuickBooks account</th>" in text
+    assert '<span class="qb-unlinked">Not linked</span>' in text
+    assert "Import a QuickBooks file" in text
+
+
+def test_expense_edit_dialog_sets_and_clears_quickbooks_account(client):
+    create_client(client)
+    import_qb_lists(client)
+
+    assert 'value="Office Supplies New"' in client.get("/clients/1/expense-accounts").text
+
+    response = client.post(
+        "/clients/1/expense-accounts/1",
+        data={"name": "Advertising", "qb_name": "Office Supplies New"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert "<td>Office Supplies New</td>" in client.get("/clients/1/expense-accounts").text
+
+    client.post(
+        "/clients/1/expense-accounts/1",
+        data={"name": "Advertising", "qb_name": ""},
+        follow_redirects=False,
+    )
+    assert "<td>Office Supplies New</td>" not in client.get("/clients/1/expense-accounts").text
+
+
+def test_expense_edit_rejects_unimported_quickbooks_account(client):
+    create_client(client)
+    import_qb_lists(client)
+
+    response = client.post(
+        "/clients/1/expense-accounts/1",
+        data={"name": "Renamed", "qb_name": "Made Up Account"},
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 400
+    assert '<dialog id="edit-expense-1" open>' in response.text
+    assert "imported lists" in response.text
+    assert "Advertising" in client.get("/clients/1/expense-accounts").text

@@ -15,6 +15,7 @@ from ibk.services import statements as statements_service
 from ibk.services import taxes as taxes_service
 from ibk.services import vendors as vendors_service
 from ibk.services.clients import ValidationError
+from ibk.services.quickbooks import quickbooks as qb
 from ibk.templating import templates
 
 router = APIRouter(prefix="/clients")
@@ -133,19 +134,33 @@ def render_expense_accounts(
     form: dict[str, str] | None = None,
     status: int = 200,
 ) -> Response:
+    upload_dir = request.app.state.config.upload_dir
+    expense_accounts = service.list_expense_accounts(
+        conn, client_id, include_archived=show_archived
+    )
+    imported_names = [a["name"] for a in qb.imported_expense_accounts(conn, upload_dir, client_id)]
+    qb_links = qb.expense_account_links(conn, client_id)
+    qb_options = {}
+    for expense in expense_accounts:
+        current = qb_links.get(expense.id)
+        options = list(imported_names)
+        if current and current.lower() not in {n.lower() for n in imported_names}:
+            options.append(current)
+        qb_options[expense.id] = sorted(options, key=str.lower)
     return templates.TemplateResponse(
         request,
         "client_expense_accounts.html",
         {
             "client": service.get_client(conn, client_id),
-            "expense_accounts": service.list_expense_accounts(
-                conn, client_id, include_archived=show_archived
-            ),
+            "expense_accounts": expense_accounts,
             "show_archived": show_archived,
             "archived_count": service.count_archived(conn, "expense_accounts", client_id),
             "error": error,
             "error_dialog": error_dialog,
             "add_form": form or {"name": ""},
+            "qb_links": qb_links,
+            "qb_options": qb_options,
+            "qb_imported": bool(imported_names),
         },
         status_code=status,
     )
@@ -484,11 +499,15 @@ def update_expense_account(
     client_id: int,
     expense_account_id: int,
     name: str = Form(""),
+    qb_name: str = Form(""),
     show_archived: str = Form(""),
     conn: sqlite3.Connection = Depends(get_db),
 ) -> Response:
+    upload_dir = request.app.state.config.upload_dir
     try:
+        qb.check_expense_account_link(conn, upload_dir, client_id, expense_account_id, qb_name)
         service.update_expense_account(conn, client_id, expense_account_id, name)
+        qb.set_expense_account_link(conn, upload_dir, client_id, expense_account_id, qb_name)
     except ValidationError as exc:
         return render_expense_accounts(
             request,
