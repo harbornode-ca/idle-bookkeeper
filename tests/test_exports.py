@@ -67,8 +67,9 @@ def add_statement(conn, client_id, account_type, txns, currency="CAD"):
         conn.execute(
             "INSERT INTO transactions (period_id, statement_id, txn_date, description, direction, "
             "amount_cents, vendor_id, expense_account_id, excluded, cheque_no, reference, payee, memo, "
-            "hst_gst_tax_id, pst_tax_id) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "hst_gst_tax_id, pst_tax_id, txn_type, customer_id, payment_method_id, "
+            "deposit_type_id, from_account_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 period_id, statement_id, txn.get("date", "2025-09-05"), txn["description"],
                 txn.get("direction", "debit"), txn.get("amount", 1000),
@@ -76,6 +77,9 @@ def add_statement(conn, client_id, account_type, txns, currency="CAD"):
                 txn.get("cheque_no", ""), txn.get("reference", ""),
                 txn.get("payee", ""), txn.get("memo", ""),
                 txn.get("hst_tax_id"), txn.get("pst_tax_id"),
+                txn.get("txn_type", "expense"), txn.get("customer_id"),
+                txn.get("payment_method_id"), txn.get("deposit_type_id"),
+                txn.get("from_account_id"),
             ),
         )
     conn.commit()
@@ -91,44 +95,43 @@ def test_bank_export_signs_and_columns(conn, upload_dir, setup):
     client_id, vendor, office = setup
     statement_id = add_statement(conn, client_id, "Bank", [
         {"description": "AMZN MKTP", "amount": 2599, "vendor_id": vendor, "expense_id": office},
-        {"description": "PAYROLL", "direction": "credit", "amount": 500000, "excluded": 1},
-        {"description": "REFUND IN", "direction": "credit", "amount": 500, "excluded": 0},
+        {"description": "PAYROLL", "direction": "credit", "amount": 500000, "txn_type": "deposit"},
+        {"description": "REFUND IN", "direction": "credit", "amount": 500},
     ])
 
     record = exports_service.create_export(conn, upload_dir, client_id, statement_id, "YYYY-MM-DD")
 
     rows = read_csv(exports_service.export_path(upload_dir, record))
-    assert rows[0] == [
-        "Date", "Vendor", "Exp Acc", "Acc Type", "Amount",
-        "Subtotal", "HST/GST", "PST", "Currency", "Notes",
-    ]
+    assert rows[0] == exports_service.COLUMNS
     assert rows[1] == [
-        "2025-09-05", "Amazon", "Office expenses", "Bank", "25.99",
-        "25.99", "0.00", "0.00", "CAD", "",
+        "2025-09-05", "Expense", "Amazon", "Office expenses", "", "", "", "",
+        "Bank", "-25.99", "-25.99", "0.00", "0.00", "CAD", "",
     ]
-    assert rows[2][3:5] == ["Bank", "-5.00"]
-    assert rows[2][5:8] == ["-5.00", "0.00", "0.00"]
-    assert record.row_count == 2
-    assert record.excluded_count == 1
+    assert rows[2][1] == "Deposit" and rows[2][8:11] == ["Bank", "5000.00", "5000.00"]
+    assert rows[3][1] == "Expense" and rows[3][9:12] == ["5.00", "5.00", "0.00"]
+    assert record.row_count == 3
+    assert record.excluded_count == 0
     assert record.filename.startswith("sep-statement-export-")
     assert statements_service.get_statement(conn, client_id, statement_id).status == "exported"
 
 
-def test_credit_export_multiplies_by_minus_one(conn, upload_dir, setup):
+def test_credit_export_signs(conn, upload_dir, setup):
     client_id, vendor, office = setup
     statement_id = add_statement(conn, client_id, "Credit", [
         {"description": "WALMART PURCHASE", "amount": 10364},
         {"description": "AMAZON RETURN", "direction": "credit", "amount": 2599,
          "vendor_id": vendor, "expense_id": office},
-        {"description": "PYMT MONEY ACCOUNT", "direction": "credit", "amount": 35000, "excluded": 1},
+        {"description": "PYMT MONEY ACCOUNT", "direction": "credit", "amount": 35000,
+         "txn_type": "payment"},
     ])
 
     record = exports_service.create_export(conn, upload_dir, client_id, statement_id, "YYYY-MM-DD")
 
     rows = read_csv(exports_service.export_path(upload_dir, record))
-    assert rows[1][4] == "-103.64"
-    assert rows[2][4] == "25.99"
-    assert all(row[3] == "Credit" for row in rows[1:])
+    assert rows[1][9] == "103.64"
+    assert rows[2][9] == "-25.99"
+    assert rows[3][1] == "Payment" and rows[3][9] == "-350.00"
+    assert all(row[8] == "Credit" for row in rows[1:])
 
 
 def test_date_format_and_notes_and_currency(conn, upload_dir, setup):
@@ -146,8 +149,8 @@ def test_date_format_and_notes_and_currency(conn, upload_dir, setup):
 
     rows = read_csv(exports_service.export_path(upload_dir, record))
     assert rows[1][0] == "24-03-2025"
-    assert rows[1][8] == "USD"
-    assert rows[1][9] == "Cheque 0019; INV 1062; 8.71 USA 1.450057405"
+    assert rows[1][13] == "USD"
+    assert rows[1][14] == "Cheque 0019; INV 1062; 8.71 USA 1.450057405"
 
 
 def test_unmatched_rows_export_with_blanks(conn, upload_dir, setup):
@@ -157,7 +160,7 @@ def test_unmatched_rows_export_with_blanks(conn, upload_dir, setup):
     record = exports_service.create_export(conn, upload_dir, client_id, statement_id, "YYYY-MM-DD")
 
     rows = read_csv(exports_service.export_path(upload_dir, record))
-    assert rows[1][1:3] == ["", ""]
+    assert rows[1][2:4] == ["", ""]
 
 
 def test_export_without_transactions_is_rejected(conn, upload_dir, setup):
@@ -190,10 +193,10 @@ def test_second_export_adds_history(conn, upload_dir, setup):
 
 
 def test_signs_directly():
-    assert exports_service.export_amount_cents("Bank", "debit", 100) == 100
-    assert exports_service.export_amount_cents("Bank", "credit", 100) == -100
-    assert exports_service.export_amount_cents("Credit", "debit", 100) == -100
-    assert exports_service.export_amount_cents("Credit", "credit", 100) == 100
+    assert exports_service.export_amount_cents("Bank", "debit", 100) == -100
+    assert exports_service.export_amount_cents("Bank", "credit", 100) == 100
+    assert exports_service.export_amount_cents("Credit", "debit", 100) == 100
+    assert exports_service.export_amount_cents("Credit", "credit", 100) == -100
 
 
 def test_split_tax_amounts_directly():
@@ -229,8 +232,60 @@ def test_export_includes_tax_split(conn, upload_dir, setup):
     record = exports_service.create_export(conn, upload_dir, client_id, statement_id, "YYYY-MM-DD")
 
     rows = read_csv(exports_service.export_path(upload_dir, record))
-    assert rows[1][4:9] == ["120.00", "100.00", "13.00", "7.00", "CAD"]
-    assert rows[2][4:8] == ["-113.00", "-100.00", "-13.00", "0.00"]
+    assert rows[1][9:14] == ["-120.00", "-100.00", "-13.00", "-7.00", "CAD"]
+    assert rows[2][9:13] == ["113.00", "100.00", "13.00", "0.00"]
+
+
+def test_export_all_types_wide_columns(conn, upload_dir, setup):
+    from ibk.services import customers as customers_service
+    from ibk.services import transaction_lists as lists_service
+
+    client_id, vendor, office = setup
+    customer_id = customers_service.create_customer(conn, client_id, "Acme Customer")
+    method_id = next(
+        item.id
+        for item in lists_service.list_items(conn, client_id, "payment_method")
+        if item.name == "E-Transfer"
+    )
+    deposit_id = next(
+        item.id
+        for item in lists_service.list_items(conn, client_id, "deposit_type")
+        if item.name == "Payroll"
+    )
+    bank_account = clients_service.create_account(
+        conn, client_id, "Savings", "Bank", "CAD", "1234"
+    )
+    statement_id = add_statement(conn, client_id, "Credit", [
+        {
+            "description": "CUSTOMER PAYMENT", "direction": "credit", "amount": 50000,
+            "txn_type": "receivable", "customer_id": customer_id,
+            "payment_method_id": method_id,
+        },
+        {
+            "description": "PYMT MONEY ACCOUNT", "direction": "credit", "amount": 20000,
+            "txn_type": "payment", "from_account_id": bank_account,
+        },
+    ])
+    bank_statement = add_statement(conn, client_id, "Bank", [
+        {
+            "description": "PAYROLL", "direction": "credit", "amount": 300000,
+            "txn_type": "deposit", "deposit_type_id": deposit_id,
+        },
+    ])
+
+    record = exports_service.create_export(conn, upload_dir, client_id, statement_id, "YYYY-MM-DD")
+    rows = read_csv(exports_service.export_path(upload_dir, record))
+    by_type = {row[1]: row for row in rows[1:]}
+    assert by_type["Receivable"][4:7] == ["Acme Customer", "E-Transfer", ""]
+    assert by_type["Receivable"][9] == "-500.00"
+    assert by_type["Payment"][7] == "Savings (1234)"
+    assert by_type["Payment"][9:13] == ["-200.00", "-200.00", "0.00", "0.00"]
+
+    record2 = exports_service.create_export(conn, upload_dir, client_id, bank_statement, "YYYY-MM-DD")
+    rows2 = read_csv(exports_service.export_path(upload_dir, record2))
+    assert rows2[1][1] == "Deposit"
+    assert rows2[1][6] == "Payroll"
+    assert rows2[1][9] == "3000.00"
 
 
 # --- routes ---
@@ -255,7 +310,7 @@ def test_export_route_downloads_csv_and_records_history(http):
     assert "sep-statement-export-1.csv" in response.headers["content-disposition"]
     rows = list(csv.reader(io.StringIO(response.text)))
     assert rows[0] == exports_service.COLUMNS
-    assert rows[1][4] == "12.34"
+    assert rows[1][9] == "-12.34"
 
     review = http.get("/clients/1/statements/1/review").text
     assert "Export history" in review

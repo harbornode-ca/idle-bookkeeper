@@ -15,8 +15,13 @@ from ibk.services.statements import STATUS_EXPORTED, get_statement
 
 COLUMNS = [
     "Date",
+    "Type",
     "Vendor",
     "Exp Acc",
+    "Customer",
+    "Payment Method",
+    "Deposit Type",
+    "From Account",
     "Acc Type",
     "Amount",
     "Subtotal",
@@ -56,10 +61,11 @@ class ExportRecord:
 
 
 def export_amount_cents(account_type: str, direction: str, amount_cents: int) -> int:
-    """Bank payments export positive; credit rows are multiplied by -1."""
+    """Statement-signed amounts for every type: bank debits negative, bank
+    credits positive; credit purchases positive, credit credits negative."""
     if account_type == "Credit":
-        return -amount_cents if direction == "debit" else amount_cents
-    return amount_cents if direction == "debit" else -amount_cents
+        return amount_cents if direction == "debit" else -amount_cents
+    return -amount_cents if direction == "debit" else amount_cents
 
 
 def format_date(value: date, date_format: str) -> str:
@@ -137,22 +143,28 @@ def create_export(
         "SELECT account_type, currency FROM accounts WHERE id = ?", (statement.account_id,)
     ).fetchone()
     rows = conn.execute(
-        "SELECT t.txn_date, t.description, t.direction, t.amount_cents, t.excluded, t.cheque_no, "
+        "SELECT t.txn_date, t.description, t.direction, t.amount_cents, t.txn_type, t.cheque_no, "
         "t.reference, t.payee, t.memo, v.name AS vendor_name, e.name AS expense_name, "
+        "c.name AS customer_name, pm.name AS payment_method_name, dt.name AS deposit_type_name, "
+        "fa.name AS from_account_name, fa.last4 AS from_account_last4, "
         "ht.rate_e4 AS hst_gst_rate_e4, pt.rate_e4 AS pst_rate_e4 "
         "FROM transactions t "
         "LEFT JOIN vendors v ON v.id = t.vendor_id "
         "LEFT JOIN expense_accounts e ON e.id = t.expense_account_id "
+        "LEFT JOIN customers c ON c.id = t.customer_id "
+        "LEFT JOIN payment_methods pm ON pm.id = t.payment_method_id "
+        "LEFT JOIN deposit_types dt ON dt.id = t.deposit_type_id "
+        "LEFT JOIN accounts fa ON fa.id = t.from_account_id "
         "LEFT JOIN taxes ht ON ht.id = t.hst_gst_tax_id "
         "LEFT JOIN taxes pt ON pt.id = t.pst_tax_id "
         "WHERE t.statement_id = ? ORDER BY t.txn_date, t.id",
         (statement_id,),
     ).fetchall()
 
-    included = [row for row in rows if not row["excluded"]]
-    excluded_count = len(rows) - len(included)
+    included = list(rows)
+    excluded_count = 0
 
-    if not included and not rows:
+    if not included:
         raise ValidationError("This statement has no transactions to export.")
 
     buffer = io.StringIO()
@@ -162,14 +174,27 @@ def create_export(
         amount_cents = export_amount_cents(
             account["account_type"], row["direction"], row["amount_cents"]
         )
-        subtotal_cents, hst_cents, pst_cents = split_tax_amounts(
-            amount_cents, row["hst_gst_rate_e4"], row["pst_rate_e4"]
-        )
+        if row["txn_type"] == "payment":
+            subtotal_cents, hst_cents, pst_cents = split_tax_amounts(amount_cents, None, None)
+        else:
+            subtotal_cents, hst_cents, pst_cents = split_tax_amounts(
+                amount_cents, row["hst_gst_rate_e4"], row["pst_rate_e4"]
+            )
+        from_account = ""
+        if row["from_account_name"]:
+            from_account = row["from_account_name"]
+            if row["from_account_last4"]:
+                from_account += f" ({row['from_account_last4']})"
         writer.writerow(
             [
                 format_date(date.fromisoformat(row["txn_date"]), date_format),
+                row["txn_type"].capitalize(),
                 row["vendor_name"] or "",
                 row["expense_name"] or "",
+                row["customer_name"] or "",
+                row["payment_method_name"] or "",
+                row["deposit_type_name"] or "",
+                from_account,
                 account["account_type"],
                 format_amount(amount_cents),
                 format_amount(subtotal_cents),

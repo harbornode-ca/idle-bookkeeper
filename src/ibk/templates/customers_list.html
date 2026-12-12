@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+
+{% block title %}Customers - {{ client.name }}{% endblock %}
+
+{% block content %}
+<p><a href="/">&larr; Clients</a> / <a href="/clients/{{ client.id }}">{{ client.name }}</a></p>
+
+<h1>Customers</h1>
+
+<p>
+    {% if show_archived %}
+    <a href="/clients/{{ client.id }}/customers">Hide archived</a>
+    {% else %}
+    <a href="/clients/{{ client.id }}/customers?show_archived=1">Show archived ({{ archived_count }})</a>
+    {% endif %}
+</p>
+
+{% if error and not error_dialog %}
+<p role="alert" class="error">{{ error }}</p>
+{% endif %}
+
+<div class="add-account">
+    <button type="button" data-open-dialog="add-customer">Add customer</button>
+</div>
+
+{% if customers %}
+<table class="expense-table">
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Status</th>
+            <th class="actions"></th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for customer in customers %}
+        <tr>
+            <td><a href="/clients/{{ client.id }}/customers/{{ customer.id }}">{{ customer.name }}</a></td>
+            <td>{% if customer.archived %}Archived{% else %}Active{% endif %}</td>
+            <td class="actions">
+                <form method="post" action="/clients/{{ client.id }}/customers/{{ customer.id }}/{{ 'restore' if customer.archived else 'archive' }}">
+                    <input type="hidden" name="show_archived" value="{{ '1' if show_archived else '' }}">
+                    <button type="submit" class="secondary outline">{{ 'Activate' if customer.archived else 'Archive' }}</button>
+                </form>
+                <button type="button" class="outline" data-open-dialog="edit-customer-{{ customer.id }}">Edit</button>
+            </td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% else %}
+<p>No customers yet. Use Add customer to create one.</p>
+{% endif %}
+
+<dialog id="add-customer" {% if error_dialog == "add-customer" %}open{% endif %}>
+    <article>
+        <header><strong>Add customer</strong></header>
+        {% if error_dialog == "add-customer" and error %}
+        <p role="alert" class="error">{{ error }}</p>
+        {% endif %}
+        <form method="post" action="/clients/{{ client.id }}/customers">
+            <input type="hidden" name="show_archived" value="{{ '1' if show_archived else '' }}">
+            <label>Name
+                <input name="name" value="{{ add_form.name }}" required maxlength="120" autofocus>
+            </label>
+            <footer class="dialog-actions">
+                <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
+                <button type="submit">Add customer</button>
+            </footer>
+        </form>
+    </article>
+</dialog>
+
+{% for customer in customers %}
+<dialog id="edit-customer-{{ customer.id }}" {% if error_dialog == "edit-customer-" ~ customer.id %}open{% endif %}>
+    <article>
+        <header><strong>Edit customer</strong></header>
+        {% if error_dialog == "edit-customer-" ~ customer.id and error %}
+        <p role="alert" class="error">{{ error }}</p>
+        {% endif %}
+        <form method="post" action="/clients/{{ client.id }}/customers/{{ customer.id }}">
+            <input type="hidden" name="show_archived" value="{{ '1' if show_archived else '' }}">
+            <label>Name
+                <input name="name" value="{{ customer.name }}" required maxlength="120">
+            </label>
+            <footer class="dialog-actions">
+                <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
+                <button type="submit">Save customer</button>
+            </footer>
+        </form>
+    </article>
+</dialog>
+{% endfor %}
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', path='js/dialogs.js') }}?v={{ version }}" defer></script>
+{% endblock %}

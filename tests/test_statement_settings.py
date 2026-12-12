@@ -163,6 +163,52 @@ def test_assign_transaction_rejects_wrong_kind_tax(conn, client_id):
 
     with pytest.raises(ValidationError, match="active tax"):
         matching.assign_transaction(
-            conn, client_id, statement_id, txn_id, None, None, True,
+            conn, client_id, statement_id, txn_id, None, None,
             hst_gst_tax_id=pst_id,
         )
+
+
+def test_deposit_and_receivable_keyword_sections(http):
+    http.post(
+        "/clients/1/statement-settings/deposit-keywords",
+        data={"keyword": "PAYROLL"},
+        follow_redirects=False,
+    )
+    http.post(
+        "/clients/1/statement-settings/receivable-keywords",
+        data={"keyword": "PAYMENT RECEIVED"},
+        follow_redirects=False,
+    )
+
+    text = http.get("/clients/1/statement-settings").text
+    assert "Deposit keywords" in text and "PAYROLL" in text
+    assert "Receivable keywords" in text and "PAYMENT RECEIVED" in text
+
+
+def test_deposit_type_and_payment_method_sections(http):
+    text = http.get("/clients/1/statement-settings").text
+    # Seeded on client creation.
+    assert "Payroll" in text and "E-Transfer" in text
+
+    response = http.post(
+        "/clients/1/statement-settings/payment-methods",
+        data={"name": "Wire"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    text = http.get("/clients/1/statement-settings").text
+    assert "Wire" in text
+
+
+def test_payment_method_keyword_via_settings(http):
+    text = http.get("/clients/1/statement-settings").text
+    assert "E-Transfer" in text
+
+    # Seeded payment methods for the first client: Cash=1, Cheque=2, E-Transfer=3.
+    response = http.post(
+        "/clients/1/statement-settings/payment-methods/keywords/add",
+        data={"item_id": "3", "keyword": "INTERAC"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert "INTERAC" in http.get("/clients/1/statement-settings").text

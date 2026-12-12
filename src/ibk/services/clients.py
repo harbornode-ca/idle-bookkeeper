@@ -15,6 +15,15 @@ DATE_INPUT_FORMATS: dict[str, str] = {
 ACCOUNT_TYPES: tuple[str, ...] = ("Bank", "Credit")
 NAME_MAX_LENGTH = 120
 DEFAULT_CURRENCY = "CAD"
+DEFAULT_DEPOSIT_TYPES: tuple[str, ...] = ("Payroll", "Interest", "Transfer In", "Other Income")
+DEFAULT_PAYMENT_METHODS: tuple[str, ...] = (
+    "Cash",
+    "Cheque",
+    "E-Transfer",
+    "Credit Card",
+    "Direct Deposit",
+    "Other",
+)
 
 _CURRENCY_PATTERN = re.compile(r"[A-Z]{3}")
 _LAST4_PATTERN = re.compile(r"[0-9]{4}")
@@ -118,6 +127,14 @@ def create_client(conn: sqlite3.Connection, name: str) -> int:
         conn.executemany(
             "INSERT INTO expense_accounts (client_id, name, t2125_line) VALUES (?, ?, ?)",
             [(client_id, account_name, line) for account_name, line in T2125_EXPENSE_ACCOUNTS],
+        )
+        conn.executemany(
+            "INSERT INTO deposit_types (client_id, name) VALUES (?, ?)",
+            [(client_id, name) for name in DEFAULT_DEPOSIT_TYPES],
+        )
+        conn.executemany(
+            "INSERT INTO payment_methods (client_id, name) VALUES (?, ?)",
+            [(client_id, name) for name in DEFAULT_PAYMENT_METHODS],
         )
     return client_id
 
@@ -255,7 +272,15 @@ def set_expense_account_archived(
     _set_archived(conn, "expense_accounts", expense_account_id, client_id, archived)
 
 
-_COUNTABLE_TABLES = {"clients", "accounts", "expense_accounts", "vendors"}
+_COUNTABLE_TABLES = {
+    "clients",
+    "accounts",
+    "expense_accounts",
+    "vendors",
+    "customers",
+    "deposit_types",
+    "payment_methods",
+}
 
 
 def count_archived(conn: sqlite3.Connection, table: str, client_id: int | None = None) -> int:

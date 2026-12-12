@@ -213,9 +213,90 @@ main:has(.sticky-actions) {
 }
 
 .txn-item {
+    display: grid;
+    grid-template-columns: 2rem 1fr;
+    gap: 0.75rem;
     border-top: 1px solid var(--pico-table-border-color);
     border-bottom: 1px solid var(--pico-table-border-color);
     padding: 0.5rem 0;
+}
+
+.txn-select-cell {
+    padding-top: 0.35rem;
+}
+
+.txn-check {
+    width: 1.25rem;
+    height: 1.25rem;
+    margin: 0;
+}
+
+.txn-headline {
+    display: grid;
+    grid-template-columns: auto auto 1fr auto;
+    align-items: center;
+    gap: 1rem;
+}
+
+.txn-desc-cell {
+    text-align: center;
+}
+
+.txn-amount-cell {
+    text-align: right;
+    justify-self: end;
+}
+
+.txn-type-select {
+    display: inline-block;
+    width: auto;
+    margin: 0;
+}
+
+.txn-section[hidden] {
+    display: none;
+}
+
+.edit-glyph {
+    width: auto;
+    margin: 0;
+    padding: 0 0.25rem;
+    border: 0;
+    background: none;
+    color: var(--pico-primary);
+    font-size: 1rem;
+    cursor: pointer;
+}
+
+#bulk-bar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 4.35rem;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.5rem 1rem;
+    background: var(--pico-background-color);
+    border-top: 1px solid var(--pico-muted-border-color);
+    box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.15);
+    z-index: 1000;
+}
+
+#bulk-bar[hidden] {
+    display: none;
+}
+
+#bulk-bar button {
+    width: auto;
+    margin: 0;
+    padding-top: 0.4rem;
+    padding-bottom: 0.4rem;
+}
+
+main:has(#bulk-bar:not([hidden])) {
+    padding-bottom: 11rem;
 }
 
 .txn-line {
@@ -236,7 +317,11 @@ main:has(.sticky-actions) {
 
 .txn-match-line {
     display: flex;
-    justify-content: space-between;
+    justify-content: flex-start;
     align-items: center;
     gap: 1rem;
+}
+
+.txn-match-line > span:last-child {
+    margin-left: auto;
 }

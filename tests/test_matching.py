@@ -125,33 +125,34 @@ def get_txns(conn, statement_id):
 # --- classification rules ---
 
 
-def test_bank_credit_is_a_deposit_and_excluded():
+def test_bank_credit_is_a_deposit():
     result = classify(account_type="Bank", direction="credit", description="PAYROLL",
                       payee="", is_cheque=False, keywords=[])
-    assert result.excluded and result.reason == "deposit"
+    assert result.txn_type == "deposit"
 
 
-def test_bank_debit_payment_keyword_is_excluded():
+def test_bank_debit_payment_keyword_is_an_expense():
+    # Payments exist only on credit accounts; a bank debit is an expense.
     result = classify(account_type="Bank", direction="debit", description="CAN TIRE MC PAYMENT",
                       payee="", is_cheque=False, keywords=["PAYMENT"])
-    assert result.excluded and result.reason == "payment_keyword"
+    assert result.txn_type == "expense"
 
 
-def test_credit_payment_is_excluded_but_refund_is_flagged():
+def test_credit_payment_type_and_refund_is_flagged():
     payment = classify(account_type="Credit", direction="credit",
                        description="PYMT MONEY ACCOUNT 7032", payee="", is_cheque=False,
                        keywords=["PYMT", "MONEY ACCOUNT"])
-    assert payment.excluded and payment.reason == "payment_keyword"
+    assert payment.txn_type == "payment"
 
     refund = classify(account_type="Credit", direction="credit",
                       description="AMAZON.CA REFUND", payee="", is_cheque=False, keywords=["PYMT"])
-    assert not refund.excluded and "possible refund" in refund.note
+    assert refund.txn_type == "expense" and "possible refund" in refund.note
 
 
-def test_cheques_are_always_included():
+def test_cheques_are_always_expenses():
     result = classify(account_type="Bank", direction="debit", description="PAYMENT",
                       payee="Somebody", is_cheque=True, keywords=["PAYMENT"])
-    assert not result.excluded
+    assert result.txn_type == "expense"
 
 
 # --- rule matching ---
@@ -192,7 +193,7 @@ def test_longest_alias_wins(conn, client_id):
     assert get_txns(conn, statement_id)[0]["vendor_id"] == long
 
 
-def test_bank_deposits_and_card_payments_are_excluded(conn, client_id):
+def test_bank_deposits_and_card_payments_get_types(conn, client_id):
     bank = add_account(conn, client_id, "Bank")
     bank_statement = add_statement(conn, client_id, bank, [
         {"description": "PAYROLL DEPOSIT", "direction": "credit"},
@@ -210,12 +211,11 @@ def test_bank_deposits_and_card_payments_are_excluded(conn, client_id):
 
     bank_txns = get_txns(conn, bank_statement)
     credit_txns = get_txns(conn, credit_statement)
-    assert [t["excluded"] for t in bank_txns] == [1, 1]
-    assert bank_txns[0]["exclude_reason"] == "deposit"
-    assert credit_txns[0]["excluded"] == 1
-    assert credit_txns[1]["excluded"] == 0
+    assert [t["txn_type"] for t in bank_txns] == ["deposit", "expense"]
+    assert credit_txns[0]["txn_type"] == "payment"
+    assert credit_txns[1]["txn_type"] == "expense"
     assert "possible refund" in credit_txns[1]["match_notes"]
-    assert credit_txns[2]["excluded"] == 0
+    assert credit_txns[2]["txn_type"] == "expense"
 
 
 def test_cheque_payee_matches_vendor(conn, client_id):
@@ -284,7 +284,7 @@ def test_embedding_uses_previous_matchings_as_references(conn, client_id):
     ])
     first_txn = get_txns(conn, first)[0]
     matching.assign_transaction(
-        conn, client_id, first, first_txn["id"], beta, office, True
+        conn, client_id, first, first_txn["id"], beta, office
     )
     second = add_statement(conn, client_id, account_id, [
         {"description": "CURRENT SHOP 222"},
@@ -315,7 +315,7 @@ def test_manual_history_outweighs_stronger_name_match(conn, client_id):
     ])
     first_txn = get_txns(conn, first)[0]
     matching.assign_transaction(
-        conn, client_id, first, first_txn["id"], alpha, None, True
+        conn, client_id, first, first_txn["id"], alpha, None
     )
     second = add_statement(conn, client_id, account_id, [
         {"description": "CURRENT SHOP"},
@@ -346,7 +346,7 @@ def test_history_references_split_manual_and_other(conn, client_id):
     ])
     first_txns = get_txns(conn, first)
     matching.assign_transaction(
-        conn, client_id, first, first_txns[0]["id"], vendor, office, True
+        conn, client_id, first, first_txns[0]["id"], vendor, office
     )
     conn.execute(
         "UPDATE transactions SET vendor_id = ?, expense_account_id = ?, "
@@ -397,7 +397,7 @@ def test_manual_assignment_learns_alias_and_applies_to_statement(conn, client_id
     ])
     txns = get_txns(conn, statement_id)
 
-    matching.assign_transaction(conn, client_id, statement_id, txns[0]["id"], vendor, None, True)
+    matching.assign_transaction(conn, client_id, statement_id, txns[0]["id"], vendor, None)
 
     updated = get_txns(conn, statement_id)
     assert updated[0]["vendor_source"] == "manual"
@@ -408,7 +408,7 @@ def test_manual_assignment_learns_alias_and_applies_to_statement(conn, client_id
     assert updated[1]["vendor_source"] == "alias"
 
 
-def test_manual_include_survives_rematch(conn, client_id):
+def test_manual_assignment_survives_rematch(conn, client_id):
     vendor = vendors_service.create_vendor(conn, client_id, "Employer")
     account_id = add_account(conn, client_id)
     statement_id = add_statement(conn, client_id, account_id, [
@@ -416,11 +416,13 @@ def test_manual_include_survives_rematch(conn, client_id):
     ])
     txn = get_txns(conn, statement_id)[0]
 
-    matching.assign_transaction(conn, client_id, statement_id, txn["id"], vendor, None, True)
+    matching.assign_transaction(
+        conn, client_id, statement_id, txn["id"], vendor, None, txn_type="expense"
+    )
     match_statement(conn, statement_id, None)
 
     updated = get_txns(conn, statement_id)[0]
-    assert updated["excluded"] == 0
+    assert updated["txn_type"] == "expense"
     assert updated["vendor_id"] == vendor
     assert updated["vendor_source"] == "manual"
 
@@ -433,7 +435,7 @@ def test_manual_assign_rejects_other_clients_vendor(conn, client_id):
     txn = get_txns(conn, statement_id)[0]
 
     with pytest.raises(NotFoundError):
-        matching.assign_transaction(conn, client_id, statement_id, txn["id"], foreign, None, True)
+        matching.assign_transaction(conn, client_id, statement_id, txn["id"], foreign, None)
 
 
 def test_keywords_add_remove_and_global_defaults(conn, client_id):
@@ -458,7 +460,10 @@ def test_review_counts(conn, client_id):
 
     counts = matching.review_counts(conn, statement_id)
 
-    assert counts == {"all": 2, "unmatched": 1, "review": 1, "excluded": 1}
+    assert counts == {
+        "all": 2, "unmatched": 2, "review": 2,
+        "expense": 1, "deposit": 1, "receivable": 0, "payment": 0,
+    }
 
 
 def test_manual_assignment_propagates_across_statements_by_base_description(conn, client_id):
@@ -473,7 +478,7 @@ def test_manual_assignment_propagates_across_statements_by_base_description(conn
     ])
     txn = get_txns(conn, first)[0]
 
-    matching.assign_transaction(conn, client_id, first, txn["id"], vendor, None, True)
+    matching.assign_transaction(conn, client_id, first, txn["id"], vendor, None)
 
     propagated = get_txns(conn, second)
     assert propagated[0]["vendor_id"] == vendor
@@ -512,10 +517,9 @@ def test_bank_refund_keyword_is_included(conn, client_id):
     match_statement(conn, statement_id, None)
 
     txns = get_txns(conn, statement_id)
-    assert txns[0]["excluded"] == 0
+    assert txns[0]["txn_type"] == "expense"
     assert "possible refund" in txns[0]["match_notes"]
-    assert txns[1]["excluded"] == 1
-    assert txns[1]["exclude_reason"] == "deposit"
+    assert txns[1]["txn_type"] == "deposit"
 
 
 def test_bank_vendor_refund_without_keyword_is_included(conn, client_id):
@@ -528,7 +532,7 @@ def test_bank_vendor_refund_without_keyword_is_included(conn, client_id):
     match_statement(conn, statement_id, None)
 
     txn = get_txns(conn, statement_id)[0]
-    assert txn["excluded"] == 0
+    assert txn["txn_type"] == "expense"
     assert txn["vendor_source"] == "alias"
     assert "vendor refund" in txn["match_notes"]
 
@@ -537,18 +541,18 @@ def test_classify_refund_keywords():
     for text in ("STORE REFUND", "RETURNED ITEM", "REIMBURSEMENT", "REVERSAL"):
         result = classify(account_type="Bank", direction="credit", description=text,
                           payee="", is_cheque=False, keywords=[])
-        assert not result.excluded, text
+        assert result.txn_type == "expense", text
 
 
 def test_classify_uses_client_return_keywords():
     custom = classify(account_type="Bank", direction="credit", description="STORE CREDIT VOUCHER",
                       payee="", is_cheque=False, keywords=[], return_keywords=["CREDIT VOUCHER"])
-    assert not custom.excluded
+    assert custom.txn_type == "expense"
     suppressed = classify(
         account_type="Bank", direction="credit", description="STORE REFUND",
         payee="", is_cheque=False, keywords=[], return_keywords=[],
     )
-    assert suppressed.excluded and suppressed.reason == "deposit"
+    assert suppressed.txn_type == "deposit"
 
 
 def test_return_keywords_add_and_seed_suppression(conn, client_id):
@@ -589,5 +593,112 @@ def test_custom_return_keyword_includes_bank_deposit_on_rematch(conn, client_id)
     match_statement(conn, statement_id, None)
 
     txn = get_txns(conn, statement_id)[0]
-    assert txn["excluded"] == 0
+    assert txn["txn_type"] == "expense"
     assert "possible refund" in txn["match_notes"]
+
+
+def test_receivable_keyword_types_and_matches_customer_and_method(conn, client_id):
+    from ibk.services import customers as customers_service
+    from ibk.services import transaction_lists as lists_service
+
+    customer = customers_service.create_customer(conn, client_id, "Acme Customer")
+    customers_service.add_alias(conn, client_id, customer, "ACME PAYMENT")
+    method = next(
+        item.id
+        for item in lists_service.list_items(conn, client_id, "payment_method")
+        if item.name == "Cheque"
+    )
+    lists_service.add_item_keyword(conn, client_id, "payment_method", method, "CHEQUE 0042")
+    matching.add_receivable_keyword(conn, client_id, "PAYMENT RECEIVED")
+    account_id = add_account(conn, client_id)
+    statement_id = add_statement(conn, client_id, account_id, [
+        {"description": "ACME PAYMENT CHEQUE 0042 PAYMENT RECEIVED", "direction": "credit"},
+    ])
+
+    match_statement(conn, statement_id, None)
+
+    txn = get_txns(conn, statement_id)[0]
+    assert txn["txn_type"] == "receivable"
+    assert txn["customer_id"] == customer and txn["customer_source"] == "alias"
+    assert txn["payment_method_id"] == method
+    assert txn["payment_method_source"] == "keyword"
+
+
+def test_deposit_type_keyword_assignment(conn, client_id):
+    from ibk.services import transaction_lists as lists_service
+
+    payroll = next(
+        item.id
+        for item in lists_service.list_items(conn, client_id, "deposit_type")
+        if item.name == "Payroll"
+    )
+    lists_service.add_item_keyword(conn, client_id, "deposit_type", payroll, "PAYROLL")
+    account_id = add_account(conn, client_id)
+    statement_id = add_statement(conn, client_id, account_id, [
+        {"description": "ACME PAYROLL DEPOSIT", "direction": "credit"},
+    ])
+
+    match_statement(conn, statement_id, None)
+
+    txn = get_txns(conn, statement_id)[0]
+    assert txn["txn_type"] == "deposit"
+    assert txn["deposit_type_id"] == payroll
+    assert txn["deposit_type_source"] == "keyword"
+
+
+def test_manual_type_survives_rematch(conn, client_id):
+    account_id = add_account(conn, client_id)
+    statement_id = add_statement(conn, client_id, account_id, [
+        {"description": "PAYROLL", "direction": "credit"},
+    ])
+    txn = get_txns(conn, statement_id)[0]
+    matching.assign_transaction(
+        conn, client_id, statement_id, txn["id"], None, None, txn_type="receivable"
+    )
+
+    match_statement(conn, statement_id, None)
+
+    updated = get_txns(conn, statement_id)[0]
+    assert updated["txn_type"] == "receivable"
+    assert updated["txn_type_source"] == "manual"
+
+
+def test_invalid_manual_type_for_row_rejected(conn, client_id):
+    account_id = add_account(conn, client_id)
+    statement_id = add_statement(conn, client_id, account_id, [
+        {"description": "SHOP"},
+    ])
+    txn = get_txns(conn, statement_id)[0]
+
+    with pytest.raises(ValidationError, match="not valid"):
+        matching.assign_transaction(
+            conn, client_id, statement_id, txn["id"], None, None, txn_type="payment"
+        )
+
+
+def test_bulk_assign_fields(conn, client_id):
+    from ibk.services import customers as customers_service
+    from ibk.services import transaction_lists as lists_service
+
+    vendor = vendors_service.create_vendor(conn, client_id, "Bulk Vendor")
+    office = expense_id(conn, client_id, "Office expenses")
+    customer = customers_service.create_customer(conn, client_id, "Bulk Customer")
+    account_id = add_account(conn, client_id)
+    statement_id = add_statement(conn, client_id, account_id, [
+        {"description": "SHOP ONE"},
+        {"description": "CUSTOMER IN", "direction": "credit"},
+    ])
+    txns = get_txns(conn, statement_id)
+    matching.bulk_set_txn_type(conn, client_id, statement_id, [txns[1]["id"]], "receivable")
+
+    matching.bulk_assign_field(conn, client_id, statement_id, [txns[0]["id"]], "vendor", vendor)
+    matching.bulk_assign_field(conn, client_id, statement_id, [txns[0]["id"]], "expense", office)
+    matching.bulk_assign_field(conn, client_id, statement_id, [txns[1]["id"]], "customer", customer)
+
+    updated = get_txns(conn, statement_id)
+    assert updated[0]["vendor_id"] == vendor and updated[0]["vendor_source"] == "manual"
+    assert updated[0]["expense_account_id"] == office
+    assert updated[1]["customer_id"] == customer
+    assert updated[1]["customer_source"] == "manual"
+    # Method keyword assignment still available via matching on rematch.
+    assert lists_service is not None

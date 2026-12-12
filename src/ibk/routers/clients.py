@@ -8,7 +8,9 @@ from starlette.responses import Response
 
 from ibk.deps import get_db
 from ibk.services import clients as service
+from ibk.services import customers as customers_service
 from ibk.services import matching as matching_service
+from ibk.services import transaction_lists as lists_service
 from ibk.services import statements as statements_service
 from ibk.services import taxes as taxes_service
 from ibk.services import vendors as vendors_service
@@ -74,6 +76,7 @@ def render_overview(
             "accounts": service.list_accounts(conn, client_id),
             "expense_count": len(service.list_expense_accounts(conn, client_id)),
             "vendor_count": len(vendors_service.list_vendors(conn, client_id)),
+            "customer_count": len(customers_service.list_customers(conn, client_id)),
             "statement_counts": counts,
             "max_upload_mb": request.app.state.config.max_upload_mb,
             "results": results or [],
@@ -163,11 +166,25 @@ def render_statement_settings(
     error_dialog: str | None = None,
     payment_keyword_form: dict[str, str] | None = None,
     return_keyword_form: dict[str, str] | None = None,
+    deposit_keyword_form: dict[str, str] | None = None,
+    receivable_keyword_form: dict[str, str] | None = None,
     hst_add_form: dict[str, str] | None = None,
     pst_add_form: dict[str, str] | None = None,
     status: int = 200,
 ) -> Response:
     all_taxes = taxes_service.list_taxes(conn, client_id, include_archived=True)
+    deposit_types = lists_service.list_items(
+        conn, client_id, "deposit_type", include_archived=show_archived
+    )
+    payment_methods = lists_service.list_items(
+        conn, client_id, "payment_method", include_archived=show_archived
+    )
+    all_deposit_types = lists_service.list_items(
+        conn, client_id, "deposit_type", include_archived=True
+    )
+    all_payment_methods = lists_service.list_items(
+        conn, client_id, "payment_method", include_archived=True
+    )
     return templates.TemplateResponse(
         request,
         "statement_settings.html",
@@ -175,6 +192,24 @@ def render_statement_settings(
             "client": service.get_client(conn, client_id),
             "payment_keywords": matching_service.list_keywords(conn, client_id),
             "return_keywords": matching_service.list_return_keywords(conn, client_id),
+            "deposit_keywords": matching_service.list_deposit_keywords(conn, client_id),
+            "receivable_keywords": matching_service.list_receivable_keywords(
+                conn, client_id
+            ),
+            "deposit_types": deposit_types,
+            "payment_methods": payment_methods,
+            "deposit_type_keywords": {
+                item.id: lists_service.list_item_keywords(conn, client_id, "deposit_type", item.id)
+                for item in deposit_types
+            },
+            "payment_method_keywords": {
+                item.id: lists_service.list_item_keywords(
+                    conn, client_id, "payment_method", item.id
+                )
+                for item in payment_methods
+            },
+            "archived_deposit_type_count": sum(1 for i in all_deposit_types if i.archived),
+            "archived_payment_method_count": sum(1 for i in all_payment_methods if i.archived),
             "hst_gst_taxes": taxes_service.list_taxes(
                 conn, client_id, kind="hst_gst", include_archived=show_archived
             ),
@@ -192,6 +227,8 @@ def render_statement_settings(
             "error_dialog": error_dialog,
             "payment_keyword_form": payment_keyword_form or {"keyword": ""},
             "return_keyword_form": return_keyword_form or {"keyword": ""},
+            "deposit_keyword_form": deposit_keyword_form or {"keyword": ""},
+            "receivable_keyword_form": receivable_keyword_form or {"keyword": ""},
             "hst_add_form": hst_add_form or {"name": "", "rate_percent": ""},
             "pst_add_form": pst_add_form or {"name": "", "rate_percent": ""},
         },
@@ -663,4 +700,153 @@ def restore_tax_settings(
             error=str(exc),
             status=400,
         )
+    return RedirectResponse(_settings_url(client_id, show_archived), status_code=303)
+
+
+def _settings_keyword_add(request, conn, client_id, kind, keyword, show_archived):
+    adders = {
+        "deposit": matching_service.add_deposit_keyword,
+        "receivable": matching_service.add_receivable_keyword,
+    }
+    form_kwargs = {f"{kind}_keyword_form": {"keyword": keyword}}
+    try:
+        adders[kind](conn, client_id, keyword)
+    except ValidationError as exc:
+        return render_statement_settings(
+            request, conn, client_id, show_archived=show_archived == "1",
+            error=str(exc), status=400, **form_kwargs,
+        )
+    return RedirectResponse(_settings_url(client_id, show_archived), status_code=303)
+
+
+@router.post("/{client_id}/statement-settings/deposit-keywords")
+def add_deposit_keyword_settings(request: Request, client_id: int, keyword: str = Form(""), show_archived: str = Form(""), conn: sqlite3.Connection = Depends(get_db)) -> Response:
+    return _settings_keyword_add(request, conn, client_id, "deposit", keyword, show_archived)
+
+
+@router.post("/{client_id}/statement-settings/deposit-keywords/{keyword_id}/delete")
+def remove_deposit_keyword_settings(client_id: int, keyword_id: int, show_archived: str = Form(""), conn: sqlite3.Connection = Depends(get_db)) -> RedirectResponse:
+    matching_service.remove_deposit_keyword(conn, client_id, keyword_id)
+    return RedirectResponse(_settings_url(client_id, show_archived), status_code=303)
+
+
+@router.post("/{client_id}/statement-settings/receivable-keywords")
+def add_receivable_keyword_settings(request: Request, client_id: int, keyword: str = Form(""), show_archived: str = Form(""), conn: sqlite3.Connection = Depends(get_db)) -> Response:
+    return _settings_keyword_add(request, conn, client_id, "receivable", keyword, show_archived)
+
+
+@router.post("/{client_id}/statement-settings/receivable-keywords/{keyword_id}/delete")
+def remove_receivable_keyword_settings(client_id: int, keyword_id: int, show_archived: str = Form(""), conn: sqlite3.Connection = Depends(get_db)) -> RedirectResponse:
+    matching_service.remove_receivable_keyword(conn, client_id, keyword_id)
+    return RedirectResponse(_settings_url(client_id, show_archived), status_code=303)
+
+
+_LIST_PATHS = {"deposit_type": "deposit-types", "payment_method": "payment-methods"}
+
+
+def _list_create(request, conn, client_id, kind, name, show_archived):
+    try:
+        lists_service.create_item(conn, client_id, kind, name)
+    except ValidationError as exc:
+        return render_statement_settings(
+            request, conn, client_id, show_archived=show_archived == "1",
+            error=str(exc), error_dialog=f"add-{_LIST_PATHS[kind]}", status=400,
+        )
+    return RedirectResponse(_settings_url(client_id, show_archived), status_code=303)
+
+
+def _list_update(request, conn, client_id, kind, item_id, name, show_archived):
+    try:
+        lists_service.update_item(conn, client_id, kind, item_id, name)
+    except ValidationError as exc:
+        return render_statement_settings(
+            request, conn, client_id, show_archived=show_archived == "1",
+            error=str(exc), error_dialog=f"edit-{kind}-{item_id}", status=400,
+        )
+    return RedirectResponse(_settings_url(client_id, show_archived), status_code=303)
+
+
+def _list_toggle(conn, client_id, kind, item_id, archived, show_archived, request=None):
+    try:
+        lists_service.set_item_archived(conn, client_id, kind, item_id, archived)
+    except ValidationError as exc:
+        if request is not None:
+            return render_statement_settings(
+                request, conn, client_id, show_archived=show_archived == "1",
+                error=str(exc), status=400,
+            )
+        raise
+    return RedirectResponse(_settings_url(client_id, show_archived), status_code=303)
+
+
+@router.post("/{client_id}/statement-settings/deposit-types")
+def create_deposit_type_settings(request: Request, client_id: int, name: str = Form(""), show_archived: str = Form(""), conn: sqlite3.Connection = Depends(get_db)) -> Response:
+    return _list_create(request, conn, client_id, "deposit_type", name, show_archived)
+
+
+@router.post("/{client_id}/statement-settings/deposit-types/{item_id}")
+def update_deposit_type_settings(request: Request, client_id: int, item_id: int, name: str = Form(""), show_archived: str = Form(""), conn: sqlite3.Connection = Depends(get_db)) -> Response:
+    return _list_update(request, conn, client_id, "deposit_type", item_id, name, show_archived)
+
+
+@router.post("/{client_id}/statement-settings/deposit-types/{item_id}/archive")
+def archive_deposit_type_settings(client_id: int, item_id: int, show_archived: str = Form(""), conn: sqlite3.Connection = Depends(get_db)) -> Response:
+    return _list_toggle(conn, client_id, "deposit_type", item_id, True, show_archived)
+
+
+@router.post("/{client_id}/statement-settings/deposit-types/{item_id}/restore")
+def restore_deposit_type_settings(request: Request, client_id: int, item_id: int, show_archived: str = Form(""), conn: sqlite3.Connection = Depends(get_db)) -> Response:
+    return _list_toggle(conn, client_id, "deposit_type", item_id, False, show_archived, request)
+
+
+@router.post("/{client_id}/statement-settings/payment-methods")
+def create_payment_method_settings(request: Request, client_id: int, name: str = Form(""), show_archived: str = Form(""), conn: sqlite3.Connection = Depends(get_db)) -> Response:
+    return _list_create(request, conn, client_id, "payment_method", name, show_archived)
+
+
+@router.post("/{client_id}/statement-settings/payment-methods/{item_id}")
+def update_payment_method_settings(request: Request, client_id: int, item_id: int, name: str = Form(""), show_archived: str = Form(""), conn: sqlite3.Connection = Depends(get_db)) -> Response:
+    return _list_update(request, conn, client_id, "payment_method", item_id, name, show_archived)
+
+
+@router.post("/{client_id}/statement-settings/payment-methods/{item_id}/archive")
+def archive_payment_method_settings(client_id: int, item_id: int, show_archived: str = Form(""), conn: sqlite3.Connection = Depends(get_db)) -> Response:
+    return _list_toggle(conn, client_id, "payment_method", item_id, True, show_archived)
+
+
+@router.post("/{client_id}/statement-settings/payment-methods/{item_id}/restore")
+def restore_payment_method_settings(request: Request, client_id: int, item_id: int, show_archived: str = Form(""), conn: sqlite3.Connection = Depends(get_db)) -> Response:
+    return _list_toggle(conn, client_id, "payment_method", item_id, False, show_archived, request)
+
+
+def _item_keyword_add(request, conn, client_id, kind, item_id, keyword, show_archived):
+    try:
+        lists_service.add_item_keyword(conn, client_id, kind, item_id, keyword)
+    except ValidationError as exc:
+        return render_statement_settings(
+            request, conn, client_id, show_archived=show_archived == "1",
+            error=str(exc), status=400,
+        )
+    return RedirectResponse(_settings_url(client_id, show_archived), status_code=303)
+
+
+@router.post("/{client_id}/statement-settings/deposit-types/keywords/add")
+def add_deposit_type_keyword(request: Request, client_id: int, item_id: int = Form(...), keyword: str = Form(""), show_archived: str = Form(""), conn: sqlite3.Connection = Depends(get_db)) -> Response:
+    return _item_keyword_add(request, conn, client_id, "deposit_type", item_id, keyword, show_archived)
+
+
+@router.post("/{client_id}/statement-settings/deposit-types/{item_id}/keywords/{keyword_id}/delete")
+def remove_deposit_type_keyword(client_id: int, item_id: int, keyword_id: int, show_archived: str = Form(""), conn: sqlite3.Connection = Depends(get_db)) -> RedirectResponse:
+    lists_service.remove_item_keyword(conn, client_id, "deposit_type", item_id, keyword_id)
+    return RedirectResponse(_settings_url(client_id, show_archived), status_code=303)
+
+
+@router.post("/{client_id}/statement-settings/payment-methods/keywords/add")
+def add_payment_method_keyword(request: Request, client_id: int, item_id: int = Form(...), keyword: str = Form(""), show_archived: str = Form(""), conn: sqlite3.Connection = Depends(get_db)) -> Response:
+    return _item_keyword_add(request, conn, client_id, "payment_method", item_id, keyword, show_archived)
+
+
+@router.post("/{client_id}/statement-settings/payment-methods/{item_id}/keywords/{keyword_id}/delete")
+def remove_payment_method_keyword(client_id: int, item_id: int, keyword_id: int, show_archived: str = Form(""), conn: sqlite3.Connection = Depends(get_db)) -> RedirectResponse:
+    lists_service.remove_item_keyword(conn, client_id, "payment_method", item_id, keyword_id)
     return RedirectResponse(_settings_url(client_id, show_archived), status_code=303)

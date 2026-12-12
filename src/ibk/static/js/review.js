@@ -1,21 +1,48 @@
-document.querySelectorAll(".include-toggle").forEach((toggle) => {
-    toggle.addEventListener("change", () => {
-        const row = toggle.closest(".txn-item");
-        if (!row) {
-            return;
-        }
-        row.querySelectorAll(".txn-select").forEach((select) => {
-            select.disabled = !toggle.checked;
-        });
-    });
-});
-
 const ADD_DIALOGS = {
     "__add_vendor__": "add-vendor-dialog",
     "__add_expense__": "add-expense-dialog",
+    "__add_customer__": "add-customer-dialog",
+    "__add_deposit_type__": "add-deposit-type-dialog",
+    "__add_payment_method__": "add-payment-method-dialog",
     "__add_hst_gst__": "add-hst-gst-dialog",
     "__add_pst__": "add-pst-dialog",
 };
+
+function applyType(row, type) {
+    row.dataset.txnType = type;
+    const checkbox = row.querySelector(".txn-check");
+    if (checkbox) {
+        checkbox.dataset.txnType = type;
+    }
+    row.querySelectorAll(".txn-section").forEach((section) => {
+        const active = section.dataset.sectionType === type;
+        section.hidden = !active;
+        section.querySelectorAll("select").forEach((select) => {
+            select.disabled = !active;
+        });
+    });
+}
+
+document.querySelectorAll(".txn-item").forEach((row) => {
+    const typeSelect = row.querySelector(".txn-type-select");
+    applyType(row, typeSelect ? typeSelect.value : row.dataset.txnType);
+    if (!typeSelect) {
+        return;
+    }
+    typeSelect.addEventListener("change", () => {
+        // Keep the tax choices made in the outgoing section.
+        ["txn-tax-hst", "txn-tax-pst"].forEach((klass) => {
+            const active = row.querySelector(`.txn-section:not([hidden]) .${klass}`);
+            const value = active ? active.value : "";
+            row.querySelectorAll(`.${klass}`).forEach((select) => {
+                select.value = value;
+                select.dataset.current = value.startsWith("__add_") ? "" : value;
+            });
+        });
+        applyType(row, typeSelect.value);
+        updateBulkBar();
+    });
+});
 
 document.querySelectorAll(".txn-select").forEach((select) => {
     select.addEventListener("change", () => {
@@ -32,6 +59,71 @@ document.querySelectorAll(".txn-select").forEach((select) => {
         select.value = select.dataset.current || "";
     });
 });
+
+document.querySelectorAll(".edit-glyph").forEach((button) => {
+    button.addEventListener("click", () => {
+        const dialog = document.getElementById(`edit-${button.dataset.editKind}-dialog`);
+        if (!dialog) {
+            return;
+        }
+        dialog.querySelector("[name='txn_id']").value = button.dataset.txnId;
+        if (button.dataset.editKind === "date") {
+            const [year, month] = button.dataset.date.split("-");
+            dialog.querySelector("[name='year']").value = year || "";
+            dialog.querySelector("[name='month']").value = month || "";
+            dialog.querySelector("[name='full_date']").value = "";
+        } else if (button.dataset.editKind === "amount") {
+            dialog.querySelector("[name='amount']").value = button.dataset.amount;
+            dialog.querySelector("[name='direction']").value = button.dataset.direction;
+        } else if (button.dataset.editKind === "description") {
+            dialog.querySelector("[name='description']").value = button.dataset.description;
+        }
+        dialog.showModal();
+    });
+});
+
+const bulkBar = document.getElementById("bulk-bar");
+
+function selectedCheckboxes() {
+    return [...document.querySelectorAll(".txn-check:checked")];
+}
+
+function updateBulkBar() {
+    if (!bulkBar) {
+        return;
+    }
+    const checked = selectedCheckboxes();
+    bulkBar.hidden = checked.length === 0;
+    document.getElementById("bulk-count").textContent = `${checked.length} selected`;
+    const types = new Set(
+        checked.map((box) => box.closest(".txn-item")?.dataset.txnType || box.dataset.txnType)
+    );
+    bulkBar.querySelectorAll("[data-requires-type]").forEach((button) => {
+        button.hidden = !(types.size === 1 && types.has(button.dataset.requiresType));
+    });
+    document.body.classList.toggle("has-bulk-bar", checked.length > 0);
+}
+
+document.querySelectorAll(".txn-check").forEach((checkbox) => {
+    checkbox.addEventListener("change", updateBulkBar);
+});
+
+if (bulkBar) {
+    bulkBar.querySelectorAll("[data-bulk-dialog]").forEach((button) => {
+        button.addEventListener("click", () => {
+            const dialog = document.getElementById(button.dataset.bulkDialog);
+            if (!dialog) {
+                return;
+            }
+            dialog.querySelector("[name='selected_ids']").value = selectedCheckboxes()
+                .map((box) => box.dataset.txnId)
+                .join(",");
+            dialog.showModal();
+        });
+    });
+}
+
+updateBulkBar();
 
 document.querySelectorAll("[data-close-dialog]").forEach((button) => {
     button.addEventListener("click", () => {

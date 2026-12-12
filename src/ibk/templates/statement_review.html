@@ -2,6 +2,27 @@
 
 {% block title %}Review - {{ statement.original_filename }}{% endblock %}
 
+{% macro tax_selects(txn) %}
+<label><strong>HST/GST:</strong>
+    <select form="review-form" name="hst_gst_{{ txn.id }}" class="txn-select txn-tax-hst" data-current="{{ txn.hst_gst_tax_id or '' }}">
+        <option value="">None</option>
+        {% for tax in hst_gst_taxes %}
+        <option value="{{ tax.id }}" {% if tax.id == txn.hst_gst_tax_id %}selected{% endif %}>{{ tax.name }} ({{ tax.rate_percent }}%)</option>
+        {% endfor %}
+        <option value="__add_hst_gst__">+ Add HST/GST…</option>
+    </select>
+</label>
+<label><strong>PST:</strong>
+    <select form="review-form" name="pst_{{ txn.id }}" class="txn-select txn-tax-pst" data-current="{{ txn.pst_tax_id or '' }}">
+        <option value="">None</option>
+        {% for tax in pst_taxes %}
+        <option value="{{ tax.id }}" {% if tax.id == txn.pst_tax_id %}selected{% endif %}>{{ tax.name }} ({{ tax.rate_percent }}%)</option>
+        {% endfor %}
+        <option value="__add_pst__">+ Add PST…</option>
+    </select>
+</label>
+{% endmacro %}
+
 {% block content %}
 <p><a href="/">&larr; Clients</a> / <a href="/clients/{{ client.id }}">{{ client.name }}</a> / <a href="/clients/{{ client.id }}/statements">Statements</a></p>
 
@@ -20,9 +41,27 @@
         <li><a href="?view=all" {% if view == "all" %}aria-current="page"{% endif %}>All ({{ counts.all }})</a></li>
         <li><a href="?view=unmatched" {% if view == "unmatched" %}aria-current="page"{% endif %}>Unmatched ({{ counts.unmatched }})</a></li>
         <li><a href="?view=review" {% if view == "review" %}aria-current="page"{% endif %}>Needs review ({{ counts.review }})</a></li>
-        <li><a href="?view=excluded" {% if view == "excluded" %}aria-current="page"{% endif %}>Excluded ({{ counts.excluded }})</a></li>
+        <li><a href="?view=expense" {% if view == "expense" %}aria-current="page"{% endif %}>Expenses ({{ counts.expense }})</a></li>
+        <li><a href="?view=deposit" {% if view == "deposit" %}aria-current="page"{% endif %}>Deposits ({{ counts.deposit }})</a></li>
+        <li><a href="?view=receivable" {% if view == "receivable" %}aria-current="page"{% endif %}>Receivables ({{ counts.receivable }})</a></li>
+        <li><a href="?view=payment" {% if view == "payment" %}aria-current="page"{% endif %}>Payments ({{ counts.payment }})</a></li>
     </ul>
 </nav>
+
+{% if transactions %}
+<div id="bulk-bar" hidden>
+    <span id="bulk-count">0 selected</span>
+    <button type="button" data-bulk-dialog="bulk-date-dialog">Change Date</button>
+    <button type="button" data-bulk-dialog="bulk-type-dialog">Change Transaction type</button>
+    <button type="button" data-bulk-dialog="bulk-hst-dialog">Set HST/GST</button>
+    <button type="button" data-bulk-dialog="bulk-pst-dialog">Set PST</button>
+    <button type="button" class="secondary outline" data-requires-type="expense" data-bulk-dialog="bulk-vendor-dialog">Assign Vendor</button>
+    <button type="button" class="secondary outline" data-requires-type="expense" data-bulk-dialog="bulk-expense-dialog">Assign Expense Account</button>
+    <button type="button" class="secondary outline" data-requires-type="receivable" data-bulk-dialog="bulk-customer-dialog">Assign Customer</button>
+    <button type="button" class="secondary outline" data-requires-type="receivable" data-bulk-dialog="bulk-payment-method-dialog">Assign Payment Method</button>
+    <button type="button" class="secondary outline" data-requires-type="payment" data-bulk-dialog="bulk-from-account-dialog">Assign From Acc</button>
+</div>
+{% endif %}
 
 {% if transactions %}
 <form id="review-form" method="post" action="/clients/{{ client.id }}/statements/{{ statement.id }}/review">
@@ -30,73 +69,127 @@
 </form>
 <div id="review-table">
     {% for txn in transactions %}
-    <div class="txn-item" id="txn-{{ txn.id }}">
-        <p class="txn-line">
+    <div class="txn-item" id="txn-{{ txn.id }}" data-txn-type="{{ txn.txn_type }}">
+        <div class="txn-select-cell">
+            <input type="checkbox" class="txn-check" data-txn-id="{{ txn.id }}" data-txn-type="{{ txn.txn_type }}" aria-label="Select transaction">
+        </div>
+        <div class="txn-main">
             <input type="hidden" form="review-form" name="txn_{{ txn.id }}" value="1">
-            <strong>Date:</strong> {{ txn.txn_date }}
-            <strong>Description:</strong> {{ txn.description }}
-            {% if txn.payee and txn.payee != txn.description %}<small>Payee: {{ txn.payee }}</small>{% endif %}
-            {% if txn.memo %}<small>{{ txn.memo }}</small>{% endif %}
-            {% if txn.cheque_no %}<small>Cheque {{ txn.cheque_no }}</small>{% endif %}
-            <strong>Amount:</strong> {{ (txn.amount_cents if txn.direction == "debit" else -txn.amount_cents)|money }}
-        </p>
-        <p class="txn-line">
-            <strong>Vendor:</strong>
-            <select form="review-form" name="vendor_{{ txn.id }}" class="txn-select" data-current="{{ txn.vendor_id or '' }}" {% if txn.excluded %}disabled{% endif %}>
-                <option value="">None</option>
-                {% for vendor in vendors %}
-                <option value="{{ vendor.id }}" {% if vendor.id == txn.vendor_id %}selected{% endif %}>{{ vendor.name }}</option>
-                {% endfor %}
-                <option value="__add_vendor__">+ Add vendor…</option>
-            </select>
-            <strong>Expense Account:</strong>
-            <select form="review-form" name="expense_{{ txn.id }}" class="txn-select" data-current="{{ txn.expense_account_id or '' }}" {% if txn.excluded %}disabled{% endif %}>
-                <option value="">None</option>
-                {% for expense in expense_accounts %}
-                <option value="{{ expense.id }}" {% if expense.id == txn.expense_account_id %}selected{% endif %}>{{ expense.name }}</option>
-                {% endfor %}
-                <option value="__add_expense__">+ Add expense account…</option>
-            </select>
-        </p>
-        <p class="txn-line txn-match-line">
-            <label><strong>HST/GST:</strong>
-                <select form="review-form" name="hst_gst_{{ txn.id }}" class="txn-select" data-current="{{ txn.hst_gst_tax_id or '' }}" {% if txn.excluded %}disabled{% endif %}>
-                    <option value="">None</option>
-                    {% for tax in hst_gst_taxes %}
-                    <option value="{{ tax.id }}" {% if tax.id == txn.hst_gst_tax_id %}selected{% endif %}>{{ tax.name }} ({{ tax.rate_percent }}%)</option>
-                    {% endfor %}
-                    <option value="__add_hst_gst__">+ Add HST/GST…</option>
-                </select>
-            </label>
-            <label><strong>PST:</strong>
-                <select form="review-form" name="pst_{{ txn.id }}" class="txn-select" data-current="{{ txn.pst_tax_id or '' }}" {% if txn.excluded %}disabled{% endif %}>
-                    <option value="">None</option>
-                    {% for tax in pst_taxes %}
-                    <option value="{{ tax.id }}" {% if tax.id == txn.pst_tax_id %}selected{% endif %}>{{ tax.name }} ({{ tax.rate_percent }}%)</option>
-                    {% endfor %}
-                    <option value="__add_pst__">+ Add PST…</option>
-                </select>
-            </label>
-            <span>
-                <strong>Match:</strong>
-                {% if txn.excluded %}
-                Excluded ({{ txn.exclude_reason }})
-                {% elif txn.vendor_source %}
-                {{ txn.vendor_source|capitalize }}{% if txn.match_score is not none %} {{ "%.2f"|format(txn.match_score) }}{% endif %}{% if txn.expense_source and txn.expense_source != txn.vendor_source %} (expense: {{ txn.expense_source }}){% endif %}
-                {% elif txn.expense_source %}
-                {{ txn.expense_source|capitalize }}
-                {% else %}
-                None
-                {% endif %}
-            </span>
-            <label>Include <input form="review-form" type="checkbox" name="included_{{ txn.id }}" value="1" class="include-toggle" {% if not txn.excluded %}checked{% endif %}></label>
-        </p>
-        {% if txn.low_confidence or txn.match_notes %}
-        <p class="txn-line">
-            {% if txn.low_confidence %}<small class="error">Low confidence: {{ txn.confidence_notes }}</small>{% endif %}
-            {% if txn.match_notes %}<small class="error">{{ txn.match_notes }}</small>{% endif %}
-        </p>
-        {% endif %}
+            <p class="txn-line txn-headline">
+                <span class="txn-type-cell">
+                    <strong>Type:</strong>
+                    <select form="review-form" name="type_{{ txn.id }}" class="txn-type-select" data-current="{{ txn.txn_type }}">
+                        {% for t in txn.allowed_types %}
+                        <option value="{{ t }}" {% if t == txn.txn_type %}selected{% endif %}>{{ t|capitalize }}</option>
+                        {% endfor %}
+                    </select>
+                </span>
+                <span class="txn-date-cell">
+                    <strong>Date:</strong> {{ txn.txn_date }}
+                    <button type="button" class="edit-glyph" data-edit-kind="date" data-txn-id="{{ txn.id }}" data-date="{{ txn.txn_date }}" aria-label="Edit date" title="Edit date">✎</button>
+                </span>
+                <span class="txn-desc-cell">
+                    <strong>Description:</strong> {{ txn.description }}
+                    <button type="button" class="edit-glyph" data-edit-kind="description" data-txn-id="{{ txn.id }}" data-description="{{ txn.description }}" aria-label="Edit description" title="Edit description">✎</button>
+                    {% if txn.payee and txn.payee != txn.description %}<br><small>Payee: {{ txn.payee }}</small>{% endif %}
+                    {% if txn.memo %}<br><small>{{ txn.memo }}</small>{% endif %}
+                    {% if txn.cheque_no %}<br><small>Cheque {{ txn.cheque_no }}</small>{% endif %}
+                </span>
+                <span class="txn-amount-cell">
+                    <strong>Amount:</strong> {{ (((txn.amount_cents if txn.direction == "credit" else -txn.amount_cents) if account_type == "Bank" else (-txn.amount_cents if txn.direction == "credit" else txn.amount_cents)))|money }}
+                    <button type="button" class="edit-glyph" data-edit-kind="amount" data-txn-id="{{ txn.id }}" data-amount="{{ '%.2f'|format(txn.amount_cents / 100) }}" data-direction="{{ txn.direction }}" aria-label="Edit amount" title="Edit amount">✎</button>
+                </span>
+            </p>
+
+            <div class="txn-section" data-section-type="expense" {% if txn.txn_type != "expense" %}hidden{% endif %}>
+                <p class="txn-line">
+                    <strong>Vendor:</strong>
+                    <select form="review-form" name="vendor_{{ txn.id }}" class="txn-select" data-current="{{ txn.vendor_id or '' }}">
+                        <option value="">None</option>
+                        {% for vendor in vendors %}
+                        <option value="{{ vendor.id }}" {% if vendor.id == txn.vendor_id %}selected{% endif %}>{{ vendor.name }}</option>
+                        {% endfor %}
+                        <option value="__add_vendor__">+ Add vendor…</option>
+                    </select>
+                    <strong>Expense Account:</strong>
+                    <select form="review-form" name="expense_{{ txn.id }}" class="txn-select" data-current="{{ txn.expense_account_id or '' }}">
+                        <option value="">None</option>
+                        {% for expense in expense_accounts %}
+                        <option value="{{ expense.id }}" {% if expense.id == txn.expense_account_id %}selected{% endif %}>{{ expense.name }}</option>
+                        {% endfor %}
+                        <option value="__add_expense__">+ Add expense account…</option>
+                    </select>
+                </p>
+                <p class="txn-line txn-match-line">
+                    {{ tax_selects(txn) }}
+                    <span><strong>Match:</strong> {{ txn.match_codes_by_type.expense }}</span>
+                </p>
+            </div>
+
+            <div class="txn-section" data-section-type="deposit" {% if txn.txn_type != "deposit" %}hidden{% endif %}>
+                <p class="txn-line">
+                    <strong>Deposit Type:</strong>
+                    <select form="review-form" name="deposit_type_{{ txn.id }}" class="txn-select" data-current="{{ txn.deposit_type_id or '' }}">
+                        <option value="">None</option>
+                        {% for item in deposit_types %}
+                        <option value="{{ item.id }}" {% if item.id == txn.deposit_type_id %}selected{% endif %}>{{ item.name }}</option>
+                        {% endfor %}
+                        <option value="__add_deposit_type__">+ Add deposit type…</option>
+                    </select>
+                </p>
+                <p class="txn-line txn-match-line">
+                    {{ tax_selects(txn) }}
+                    <span><strong>Match:</strong> {{ txn.match_codes_by_type.deposit }}</span>
+                </p>
+            </div>
+
+            <div class="txn-section" data-section-type="receivable" {% if txn.txn_type != "receivable" %}hidden{% endif %}>
+                <p class="txn-line">
+                    <strong>Customer:</strong>
+                    <select form="review-form" name="customer_{{ txn.id }}" class="txn-select" data-current="{{ txn.customer_id or '' }}">
+                        <option value="">None</option>
+                        {% for customer in customers %}
+                        <option value="{{ customer.id }}" {% if customer.id == txn.customer_id %}selected{% endif %}>{{ customer.name }}</option>
+                        {% endfor %}
+                        <option value="__add_customer__">+ Add customer…</option>
+                    </select>
+                    <strong>Payment Method:</strong>
+                    <select form="review-form" name="payment_method_{{ txn.id }}" class="txn-select" data-current="{{ txn.payment_method_id or '' }}">
+                        <option value="">None</option>
+                        {% for item in payment_methods %}
+                        <option value="{{ item.id }}" {% if item.id == txn.payment_method_id %}selected{% endif %}>{{ item.name }}</option>
+                        {% endfor %}
+                        <option value="__add_payment_method__">+ Add payment method…</option>
+                    </select>
+                </p>
+                <p class="txn-line txn-match-line">
+                    {{ tax_selects(txn) }}
+                    <span><strong>Match:</strong> {{ txn.match_codes_by_type.receivable }}</span>
+                </p>
+            </div>
+
+            <div class="txn-section" data-section-type="payment" {% if txn.txn_type != "payment" %}hidden{% endif %}>
+                <p class="txn-line txn-match-line">
+                    <span>
+                        <strong>From Account:</strong>
+                        <select form="review-form" name="from_account_{{ txn.id }}" class="txn-select" data-current="{{ txn.from_account_id or '' }}">
+                            <option value="">None</option>
+                            {% for account in accounts %}
+                            <option value="{{ account.id }}" {% if account.id == txn.from_account_id %}selected{% endif %}>{{ account.name }} ({{ account.last4 }})</option>
+                            {% endfor %}
+                        </select>
+                    </span>
+                    <span><strong>Match:</strong> {{ txn.match_codes_by_type.payment }}</span>
+                </p>
+            </div>
+
+            {% if txn.low_confidence or txn.match_notes %}
+            <p class="txn-line">
+                {% if txn.low_confidence %}<small class="error">Low confidence: {{ txn.confidence_notes }}</small>{% endif %}
+                {% if txn.match_notes %}<small class="error">{{ txn.match_notes }}</small>{% endif %}
+            </p>
+            {% endif %}
+        </div>
     </div>
     {% endfor %}
 </div>
@@ -116,7 +209,7 @@
 
 <article id="export">
     <h2>Export</h2>
-    <p><small>Included transactions export to CSV. Excluded rows are left out. Unmatched included rows export with blank vendor or expense account.</small></p>
+    <p><small>All transactions export to CSV, by type. Unmatched rows export with blank type-specific fields.</small></p>
     <form method="post" action="/clients/{{ client.id }}/statements/{{ statement.id }}/export">
         <button type="submit">Export CSV</button>
     </form>
@@ -124,7 +217,7 @@
     <h3>Export history</h3>
     <table>
         <thead>
-            <tr><th>File</th><th>Created</th><th>Rows</th><th>Excluded</th><th></th></tr>
+            <tr><th>File</th><th>Created</th><th>Rows</th><th></th></tr>
         </thead>
         <tbody>
             {% for record in exports %}
@@ -132,7 +225,6 @@
                 <td>{{ record.filename }}</td>
                 <td>{{ record.created_at }}</td>
                 <td>{{ record.row_count }}</td>
-                <td>{{ record.excluded_count }}</td>
                 <td class="actions"><a role="button" class="secondary outline" href="/clients/{{ client.id }}/statements/exports/{{ record.id }}/download">Download</a></td>
             </tr>
             {% endfor %}
@@ -147,15 +239,11 @@
         <form method="post" action="/clients/{{ client.id }}/statements/{{ statement.id }}/review/add-vendor">
             <input type="hidden" name="txn_id" value="">
             <input type="hidden" name="view" value="{{ view }}">
-            <label>Name
-                <input name="name" required maxlength="120" autofocus>
-            </label>
+            <label>Name <input name="name" required maxlength="120" autofocus></label>
             <label>Default expense account
                 <select name="default_expense_account_id">
                     <option value="">None</option>
-                    {% for expense in expense_accounts %}
-                    <option value="{{ expense.id }}">{{ expense.name }}</option>
-                    {% endfor %}
+                    {% for expense in expense_accounts %}<option value="{{ expense.id }}">{{ expense.name }}</option>{% endfor %}
                 </select>
             </label>
             <footer class="dialog-actions">
@@ -172,12 +260,55 @@
         <form method="post" action="/clients/{{ client.id }}/statements/{{ statement.id }}/review/add-expense">
             <input type="hidden" name="txn_id" value="">
             <input type="hidden" name="view" value="{{ view }}">
-            <label>Name
-                <input name="name" required maxlength="120" autofocus>
-            </label>
+            <label>Name <input name="name" required maxlength="120" autofocus></label>
             <footer class="dialog-actions">
                 <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
                 <button type="submit">Add expense account</button>
+            </footer>
+        </form>
+    </article>
+</dialog>
+
+<dialog id="add-customer-dialog">
+    <article>
+        <header><strong>Add customer</strong></header>
+        <form method="post" action="/clients/{{ client.id }}/statements/{{ statement.id }}/review/add-customer">
+            <input type="hidden" name="txn_id" value="">
+            <input type="hidden" name="view" value="{{ view }}">
+            <label>Name <input name="name" required maxlength="120" autofocus></label>
+            <footer class="dialog-actions">
+                <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
+                <button type="submit">Add customer</button>
+            </footer>
+        </form>
+    </article>
+</dialog>
+
+<dialog id="add-deposit-type-dialog">
+    <article>
+        <header><strong>Add deposit type</strong></header>
+        <form method="post" action="/clients/{{ client.id }}/statements/{{ statement.id }}/review/add-deposit-type">
+            <input type="hidden" name="txn_id" value="">
+            <input type="hidden" name="view" value="{{ view }}">
+            <label>Name <input name="name" required maxlength="120" autofocus></label>
+            <footer class="dialog-actions">
+                <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
+                <button type="submit">Add deposit type</button>
+            </footer>
+        </form>
+    </article>
+</dialog>
+
+<dialog id="add-payment-method-dialog">
+    <article>
+        <header><strong>Add payment method</strong></header>
+        <form method="post" action="/clients/{{ client.id }}/statements/{{ statement.id }}/review/add-payment-method">
+            <input type="hidden" name="txn_id" value="">
+            <input type="hidden" name="view" value="{{ view }}">
+            <label>Name <input name="name" required maxlength="120" autofocus></label>
+            <footer class="dialog-actions">
+                <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
+                <button type="submit">Add payment method</button>
             </footer>
         </form>
     </article>
@@ -190,12 +321,8 @@
             <input type="hidden" name="txn_id" value="">
             <input type="hidden" name="view" value="{{ view }}">
             <input type="hidden" name="kind" value="hst_gst">
-            <label>Name
-                <input name="name" required maxlength="120" autofocus>
-            </label>
-            <label>Rate percent
-                <input name="rate_percent" required inputmode="decimal" placeholder="13">
-            </label>
+            <label>Name <input name="name" required maxlength="120" autofocus></label>
+            <label>Rate percent <input name="rate_percent" required inputmode="decimal" placeholder="13"></label>
             <footer class="dialog-actions">
                 <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
                 <button type="submit">Add HST/GST tax</button>
@@ -211,15 +338,245 @@
             <input type="hidden" name="txn_id" value="">
             <input type="hidden" name="view" value="{{ view }}">
             <input type="hidden" name="kind" value="pst">
-            <label>Name
-                <input name="name" required maxlength="120" autofocus>
-            </label>
-            <label>Rate percent
-                <input name="rate_percent" required inputmode="decimal" placeholder="7">
-            </label>
+            <label>Name <input name="name" required maxlength="120" autofocus></label>
+            <label>Rate percent <input name="rate_percent" required inputmode="decimal" placeholder="7"></label>
             <footer class="dialog-actions">
                 <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
                 <button type="submit">Add PST tax</button>
+            </footer>
+        </form>
+    </article>
+</dialog>
+
+<dialog id="edit-date-dialog">
+    <article>
+        <header><strong>Edit date</strong></header>
+        <form method="post" action="/clients/{{ client.id }}/statements/{{ statement.id }}/review/edit-date">
+            <input type="hidden" name="txn_id" value="">
+            <input type="hidden" name="view" value="{{ view }}">
+            <p><small>Full date overrides the year/month fields. Leave a field blank to keep that part.</small></p>
+            <label>Full date <input type="date" name="full_date"></label>
+            <label>Year only <input type="number" name="year" min="1900" max="2100" placeholder="YYYY"></label>
+            <label>Month only <input type="number" name="month" min="1" max="12" placeholder="MM"></label>
+            <footer class="dialog-actions">
+                <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
+                <button type="submit">Save date</button>
+            </footer>
+        </form>
+    </article>
+</dialog>
+
+<dialog id="edit-amount-dialog">
+    <article>
+        <header><strong>Edit amount</strong></header>
+        <form method="post" action="/clients/{{ client.id }}/statements/{{ statement.id }}/review/edit-amount">
+            <input type="hidden" name="txn_id" value="">
+            <input type="hidden" name="view" value="{{ view }}">
+            <label>Amount <input name="amount" required inputmode="decimal"></label>
+            <label>Direction
+                <select name="direction">
+                    <option value="debit">Debit (money out / purchase)</option>
+                    <option value="credit">Credit (money in / refund or payment)</option>
+                </select>
+            </label>
+            <footer class="dialog-actions">
+                <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
+                <button type="submit">Save amount</button>
+            </footer>
+        </form>
+    </article>
+</dialog>
+
+<dialog id="edit-description-dialog">
+    <article>
+        <header><strong>Edit description</strong></header>
+        <form method="post" action="/clients/{{ client.id }}/statements/{{ statement.id }}/review/edit-description">
+            <input type="hidden" name="txn_id" value="">
+            <input type="hidden" name="view" value="{{ view }}">
+            <label>Description <input name="description" required maxlength="1000"></label>
+            <footer class="dialog-actions">
+                <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
+                <button type="submit">Save description</button>
+            </footer>
+        </form>
+    </article>
+</dialog>
+
+<dialog id="bulk-date-dialog">
+    <article>
+        <header><strong>Change date</strong></header>
+        <form method="post" action="/clients/{{ client.id }}/statements/{{ statement.id }}/review/bulk/date">
+            <input type="hidden" name="selected_ids" value="">
+            <input type="hidden" name="view" value="{{ view }}">
+            <p><small>Full date overrides the year/month fields. Leave a field blank to keep that part.</small></p>
+            <label>Full date <input type="date" name="full_date"></label>
+            <label>Year only <input type="number" name="year" min="1900" max="2100" placeholder="YYYY"></label>
+            <label>Month only <input type="number" name="month" min="1" max="12" placeholder="MM"></label>
+            <footer class="dialog-actions">
+                <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
+                <button type="submit">Change date</button>
+            </footer>
+        </form>
+    </article>
+</dialog>
+
+<dialog id="bulk-type-dialog">
+    <article>
+        <header><strong>Change transaction type</strong></header>
+        <form method="post" action="/clients/{{ client.id }}/statements/{{ statement.id }}/review/bulk/type">
+            <input type="hidden" name="selected_ids" value="">
+            <input type="hidden" name="view" value="{{ view }}">
+            <label>Type
+                <select name="txn_type">
+                    <option value="expense">Expense</option>
+                    <option value="deposit">Deposit</option>
+                    <option value="receivable">Receivable</option>
+                    <option value="payment">Payment</option>
+                </select>
+            </label>
+            <footer class="dialog-actions">
+                <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
+                <button type="submit">Change type</button>
+            </footer>
+        </form>
+    </article>
+</dialog>
+
+<dialog id="bulk-hst-dialog">
+    <article>
+        <header><strong>Set HST/GST</strong></header>
+        <form method="post" action="/clients/{{ client.id }}/statements/{{ statement.id }}/review/bulk/set-hst-gst">
+            <input type="hidden" name="selected_ids" value="">
+            <input type="hidden" name="view" value="{{ view }}">
+            <label>HST/GST
+                <select name="tax_id">
+                    <option value="">None</option>
+                    {% for tax in hst_gst_taxes %}<option value="{{ tax.id }}">{{ tax.name }} ({{ tax.rate_percent }}%)</option>{% endfor %}
+                </select>
+            </label>
+            <footer class="dialog-actions">
+                <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
+                <button type="submit">Set HST/GST</button>
+            </footer>
+        </form>
+    </article>
+</dialog>
+
+<dialog id="bulk-pst-dialog">
+    <article>
+        <header><strong>Set PST</strong></header>
+        <form method="post" action="/clients/{{ client.id }}/statements/{{ statement.id }}/review/bulk/set-pst">
+            <input type="hidden" name="selected_ids" value="">
+            <input type="hidden" name="view" value="{{ view }}">
+            <label>PST
+                <select name="tax_id">
+                    <option value="">None</option>
+                    {% for tax in pst_taxes %}<option value="{{ tax.id }}">{{ tax.name }} ({{ tax.rate_percent }}%)</option>{% endfor %}
+                </select>
+            </label>
+            <footer class="dialog-actions">
+                <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
+                <button type="submit">Set PST</button>
+            </footer>
+        </form>
+    </article>
+</dialog>
+
+<dialog id="bulk-vendor-dialog">
+    <article>
+        <header><strong>Assign Vendor</strong></header>
+        <form method="post" action="/clients/{{ client.id }}/statements/{{ statement.id }}/review/bulk/vendor">
+            <input type="hidden" name="selected_ids" value="">
+            <input type="hidden" name="view" value="{{ view }}">
+            <label>Vendor
+                <select name="vendor_id">
+                    <option value="">None</option>
+                    {% for vendor in vendors %}<option value="{{ vendor.id }}">{{ vendor.name }}</option>{% endfor %}
+                </select>
+            </label>
+            <footer class="dialog-actions">
+                <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
+                <button type="submit">Assign vendor</button>
+            </footer>
+        </form>
+    </article>
+</dialog>
+
+<dialog id="bulk-expense-dialog">
+    <article>
+        <header><strong>Assign Expense Account</strong></header>
+        <form method="post" action="/clients/{{ client.id }}/statements/{{ statement.id }}/review/bulk/expense">
+            <input type="hidden" name="selected_ids" value="">
+            <input type="hidden" name="view" value="{{ view }}">
+            <label>Expense Account
+                <select name="expense_id">
+                    <option value="">None</option>
+                    {% for expense in expense_accounts %}<option value="{{ expense.id }}">{{ expense.name }}</option>{% endfor %}
+                </select>
+            </label>
+            <footer class="dialog-actions">
+                <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
+                <button type="submit">Assign expense account</button>
+            </footer>
+        </form>
+    </article>
+</dialog>
+
+<dialog id="bulk-customer-dialog">
+    <article>
+        <header><strong>Assign Customer</strong></header>
+        <form method="post" action="/clients/{{ client.id }}/statements/{{ statement.id }}/review/bulk/customer">
+            <input type="hidden" name="selected_ids" value="">
+            <input type="hidden" name="view" value="{{ view }}">
+            <label>Customer
+                <select name="customer_id">
+                    <option value="">None</option>
+                    {% for customer in customers %}<option value="{{ customer.id }}">{{ customer.name }}</option>{% endfor %}
+                </select>
+            </label>
+            <footer class="dialog-actions">
+                <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
+                <button type="submit">Assign customer</button>
+            </footer>
+        </form>
+    </article>
+</dialog>
+
+<dialog id="bulk-payment-method-dialog">
+    <article>
+        <header><strong>Assign Payment Method</strong></header>
+        <form method="post" action="/clients/{{ client.id }}/statements/{{ statement.id }}/review/bulk/payment-method">
+            <input type="hidden" name="selected_ids" value="">
+            <input type="hidden" name="view" value="{{ view }}">
+            <label>Payment Method
+                <select name="payment_method_id">
+                    <option value="">None</option>
+                    {% for item in payment_methods %}<option value="{{ item.id }}">{{ item.name }}</option>{% endfor %}
+                </select>
+            </label>
+            <footer class="dialog-actions">
+                <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
+                <button type="submit">Assign payment method</button>
+            </footer>
+        </form>
+    </article>
+</dialog>
+
+<dialog id="bulk-from-account-dialog">
+    <article>
+        <header><strong>Assign From Account</strong></header>
+        <form method="post" action="/clients/{{ client.id }}/statements/{{ statement.id }}/review/bulk/from-account">
+            <input type="hidden" name="selected_ids" value="">
+            <input type="hidden" name="view" value="{{ view }}">
+            <label>From Account
+                <select name="from_account_id">
+                    <option value="">None</option>
+                    {% for account in accounts %}<option value="{{ account.id }}">{{ account.name }} ({{ account.last4 }})</option>{% endfor %}
+                </select>
+            </label>
+            <footer class="dialog-actions">
+                <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
+                <button type="submit">Assign from account</button>
             </footer>
         </form>
     </article>

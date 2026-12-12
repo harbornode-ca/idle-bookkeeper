@@ -14,7 +14,7 @@ from ibk import __version__
 from ibk.config import Config
 from ibk.db import connect, migrate
 from ibk.deps import get_db
-from ibk.routers import clients, statements, vendors
+from ibk.routers import clients, customers, statements, vendors
 from ibk.routers.clients import render_clients_page
 from ibk.services.clients import NotFoundError
 from ibk.services.extraction.pipeline import Extractor, make_extractor
@@ -59,6 +59,7 @@ def create_app(
     app.state.matcher = active_matcher
     app.mount("/static", StaticFiles(directory=PACKAGE_DIR / "static"), name="static")
     app.include_router(clients.router)
+    app.include_router(customers.router)
     app.include_router(vendors.router)
     app.include_router(statements.router)
 

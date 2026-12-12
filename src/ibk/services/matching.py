@@ -4,9 +4,13 @@ import re
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal, InvalidOperation
 
 from ibk.config import Config
+from ibk.services import customers as customers_service
 from ibk.services import taxes as taxes_service
+from ibk.services import transaction_lists as lists_service
 from ibk.services import vendors as vendors_service
 from ibk.services.clients import NotFoundError, ValidationError, get_client
 from ibk.services.embeddings import EmbeddingClient, best_match, pack_vector, unpack_vector
@@ -18,7 +22,19 @@ VENDOR_GUESS_FLOOR = 0.65
 VENDOR_CONFIDENT = 0.82
 EXPENSE_GUESS_FLOOR = 0.65
 EXPENSE_CONFIDENT = 0.75
+CUSTOMER_GUESS_FLOOR = 0.65
+CUSTOMER_CONFIDENT = 0.82
+PAYMENT_METHOD_GUESS_FLOOR = 0.65
+PAYMENT_METHOD_CONFIDENT = 0.75
 HISTORY_REFERENCE_LIMIT = 10
+
+TXN_TYPES = ("expense", "deposit", "receivable", "payment")
+TXN_TYPE_LABELS = {
+    "expense": "Expense",
+    "deposit": "Deposit",
+    "receivable": "Receivable",
+    "payment": "Payment",
+}
 
 _WHITESPACE = re.compile(r"\s+")
 
@@ -51,9 +67,16 @@ def base_signature(description: str, payee: str = "") -> str:
 
 @dataclass(frozen=True)
 class Classification:
-    excluded: bool
-    reason: str
+    txn_type: str
     note: str = ""
+
+
+def allowed_txn_types(account_type: str, direction: str) -> tuple[str, ...]:
+    if direction == "debit":
+        return ("expense",)
+    if account_type == "Credit":
+        return ("expense", "receivable", "payment")
+    return ("deposit", "receivable", "expense")
 
 
 def classify(
@@ -65,31 +88,50 @@ def classify(
     is_cheque: bool,
     keywords: list[str],
     return_keywords: list[str] | tuple[str, ...] | None = None,
+    deposit_keywords: list[str] | None = None,
+    receivable_keywords: list[str] | None = None,
 ) -> Classification:
     if is_cheque:
-        return Classification(False, "")
+        return Classification("expense")
     text = normalize_text(description or payee)
-    keyword_hit = any(keyword and keyword in text for keyword in keywords)
 
-    effective_return_keywords = REFUND_KEYWORDS if return_keywords is None else return_keywords
-    refund_hit = any(word and word in text for word in effective_return_keywords)
+    def hit(words) -> bool:
+        return any(word and word in text for word in (words or ()))
 
+    # Payments (toward a card/line of credit) exist only on credit accounts.
     if account_type == "Credit":
         if direction == "credit":
-            if keyword_hit:
-                return Classification(True, "payment_keyword")
-            return Classification(False, "", "possible refund or payment; verify")
-        return Classification(keyword_hit, "payment_keyword" if keyword_hit else "")
-    # Bank accounts: debits are payments out, credits are deposits,
-    # except vendor refunds, which are negative expenses.
+            if hit(keywords):
+                return Classification("payment")
+            if hit(receivable_keywords):
+                return Classification("receivable")
+            effective_return = REFUND_KEYWORDS if return_keywords is None else return_keywords
+            if hit(effective_return):
+                return Classification("expense", "possible refund; verify")
+            return Classification("expense", "possible refund or payment; verify")
+        return Classification("expense")
+
+    # Bank accounts: debits are expenses; credits are receivables, refunds
+    # (expenses), or deposits.
     if direction == "credit":
-        if refund_hit:
-            return Classification(False, "", "possible refund; verify")
-        return Classification(True, "deposit")
-    return Classification(keyword_hit, "payment_keyword" if keyword_hit else "")
+        if hit(receivable_keywords):
+            return Classification("receivable")
+        effective_return = REFUND_KEYWORDS if return_keywords is None else return_keywords
+        if hit(effective_return):
+            return Classification("expense", "possible refund; verify")
+        # Deposit keywords identify deposits explicitly; any other bank
+        # credit is a deposit too (vendor matches may reclassify it to an
+        # expense refund in match_statement).
+        return Classification("deposit")
+    return Classification("expense")
 
 
-_KEYWORD_TABLES = {"payment": "payment_keywords", "return": "return_keywords"}
+_KEYWORD_TABLES = {
+    "payment": "payment_keywords",
+    "return": "return_keywords",
+    "deposit": "deposit_keywords",
+    "receivable": "receivable_keywords",
+}
 
 
 def _keyword_list(
@@ -111,6 +153,14 @@ def list_keywords(conn: sqlite3.Connection, client_id: int) -> list[sqlite3.Row]
 
 def list_return_keywords(conn: sqlite3.Connection, client_id: int) -> list[sqlite3.Row]:
     return _keyword_list(conn, client_id, "return")
+
+
+def list_deposit_keywords(conn: sqlite3.Connection, client_id: int) -> list[sqlite3.Row]:
+    return _keyword_list(conn, client_id, "deposit")
+
+
+def list_receivable_keywords(conn: sqlite3.Connection, client_id: int) -> list[sqlite3.Row]:
+    return _keyword_list(conn, client_id, "receivable")
 
 
 def _add_keyword(
@@ -168,6 +218,14 @@ def add_return_keyword(conn: sqlite3.Connection, client_id: int, keyword: str) -
     return _add_keyword(conn, client_id, keyword, "return")
 
 
+def add_deposit_keyword(conn: sqlite3.Connection, client_id: int, keyword: str) -> int:
+    return _add_keyword(conn, client_id, keyword, "deposit")
+
+
+def add_receivable_keyword(conn: sqlite3.Connection, client_id: int, keyword: str) -> int:
+    return _add_keyword(conn, client_id, keyword, "receivable")
+
+
 def _remove_keyword(
     conn: sqlite3.Connection, client_id: int, keyword_id: int, kind: str
 ) -> None:
@@ -201,21 +259,41 @@ def remove_return_keyword(conn: sqlite3.Connection, client_id: int, keyword_id: 
     _remove_keyword(conn, client_id, keyword_id, "return")
 
 
+def remove_deposit_keyword(conn: sqlite3.Connection, client_id: int, keyword_id: int) -> None:
+    _remove_keyword(conn, client_id, keyword_id, "deposit")
+
+
+def remove_receivable_keyword(
+    conn: sqlite3.Connection, client_id: int, keyword_id: int
+) -> None:
+    _remove_keyword(conn, client_id, keyword_id, "receivable")
+
+
+_UNMATCHED_WHERE = (
+    "((t.txn_type = 'expense' AND (t.vendor_id IS NULL OR t.expense_account_id IS NULL)) "
+    "OR (t.txn_type = 'deposit' AND t.deposit_type_id IS NULL) "
+    "OR (t.txn_type = 'receivable' AND (t.customer_id IS NULL OR t.payment_method_id IS NULL)) "
+    "OR (t.txn_type = 'payment' AND t.from_account_id IS NULL))"
+)
+
+
 def review_counts(conn: sqlite3.Connection, statement_id: int) -> dict[str, int]:
     def count(where: str) -> int:
         return conn.execute(
-            f"SELECT COUNT(*) FROM transactions WHERE statement_id = ? AND {where}",
+            f"SELECT COUNT(*) FROM transactions t WHERE t.statement_id = ? AND {where}",
             (statement_id,),
         ).fetchone()[0]
 
     return {
         "all": count("1 = 1"),
-        "unmatched": count("excluded = 0 AND (vendor_id IS NULL OR expense_account_id IS NULL)"),
+        "unmatched": count(_UNMATCHED_WHERE),
         "review": count(
-            "excluded = 0 AND (low_confidence = 1 OR match_notes != '' "
-            "OR vendor_id IS NULL OR expense_account_id IS NULL)"
+            f"(t.low_confidence = 1 OR t.match_notes != '' OR {_UNMATCHED_WHERE})"
         ),
-        "excluded": count("excluded = 1"),
+        "expense": count("t.txn_type = 'expense'"),
+        "deposit": count("t.txn_type = 'deposit'"),
+        "receivable": count("t.txn_type = 'receivable'"),
+        "payment": count("t.txn_type = 'payment'"),
     }
 
 
@@ -225,23 +303,99 @@ def list_review_transactions(
     get_statement(conn, client_id, statement_id)
     clauses = "t.statement_id = ?"
     if view == "unmatched":
-        clauses += " AND t.excluded = 0 AND (t.vendor_id IS NULL OR t.expense_account_id IS NULL)"
+        clauses += f" AND {_UNMATCHED_WHERE}"
     elif view == "review":
-        clauses += (
-            " AND t.excluded = 0 AND (t.low_confidence = 1 OR t.match_notes != '' "
-            "OR t.vendor_id IS NULL OR t.expense_account_id IS NULL)"
-        )
-    elif view == "excluded":
-        clauses += " AND t.excluded = 1"
+        clauses += f" AND (t.low_confidence = 1 OR t.match_notes != '' OR {_UNMATCHED_WHERE})"
+    elif view in TXN_TYPES:
+        clauses += " AND t.txn_type = ?"
+        params = (statement_id, view)
+        return conn.execute(
+            "SELECT t.*, v.name AS vendor_name, e.name AS expense_name, "
+            "c.name AS customer_name, pm.name AS payment_method_name, "
+            "dt.name AS deposit_type_name, fa.name AS from_account_name, "
+            "p.source AS period_source "
+            "FROM transactions t "
+            "LEFT JOIN vendors v ON v.id = t.vendor_id "
+            "LEFT JOIN expense_accounts e ON e.id = t.expense_account_id "
+            "LEFT JOIN customers c ON c.id = t.customer_id "
+            "LEFT JOIN payment_methods pm ON pm.id = t.payment_method_id "
+            "LEFT JOIN deposit_types dt ON dt.id = t.deposit_type_id "
+            "LEFT JOIN accounts fa ON fa.id = t.from_account_id "
+            "JOIN statement_periods p ON p.id = t.period_id "
+            f"WHERE {clauses} ORDER BY t.txn_date, t.id",
+            params,
+        ).fetchall()
     return conn.execute(
-        "SELECT t.*, v.name AS vendor_name, e.name AS expense_name, p.source AS period_source "
+        "SELECT t.*, v.name AS vendor_name, e.name AS expense_name, "
+        "c.name AS customer_name, pm.name AS payment_method_name, "
+        "dt.name AS deposit_type_name, fa.name AS from_account_name, "
+        "p.source AS period_source "
         "FROM transactions t "
         "LEFT JOIN vendors v ON v.id = t.vendor_id "
         "LEFT JOIN expense_accounts e ON e.id = t.expense_account_id "
+        "LEFT JOIN customers c ON c.id = t.customer_id "
+        "LEFT JOIN payment_methods pm ON pm.id = t.payment_method_id "
+        "LEFT JOIN deposit_types dt ON dt.id = t.deposit_type_id "
+        "LEFT JOIN accounts fa ON fa.id = t.from_account_id "
         "JOIN statement_periods p ON p.id = t.period_id "
         f"WHERE {clauses} ORDER BY t.txn_date, t.id",
         (statement_id,),
     ).fetchall()
+
+
+def _code(code: str, source: str, score) -> str:
+    if source == "embedding" and score is not None:
+        return f"{code}={int(round(score * 100))}%"
+    return code
+
+
+def format_match_codes(row) -> str:
+    """Letter codes for assigned fields, e.g. 'V=85% E H P' (PST) on expenses;
+    on payments 'P' is the From Account."""
+    parts: list[str] = []
+    txn_type = row["txn_type"]
+    if txn_type == "expense":
+        if row["vendor_id"] is not None:
+            parts.append(_code("V", row["vendor_source"], row["match_score"]))
+        if row["expense_account_id"] is not None:
+            parts.append(_code("E", row["expense_source"], row["expense_score"]))
+    elif txn_type == "deposit":
+        if row["deposit_type_id"] is not None:
+            parts.append(
+                _code("D", row["deposit_type_source"], row["deposit_type_score"])
+            )
+    elif txn_type == "receivable":
+        if row["customer_id"] is not None:
+            parts.append(_code("C", row["customer_source"], row["customer_score"]))
+        if row["payment_method_id"] is not None:
+            parts.append(
+                _code("M", row["payment_method_source"], row["payment_method_score"])
+            )
+    elif txn_type == "payment":
+        if row["from_account_id"] is not None:
+            parts.append(_code("P", row["from_account_source"], None))
+    if txn_type in ("expense", "deposit", "receivable"):
+        if row["hst_gst_tax_id"] is not None:
+            parts.append("H")
+        if row["pst_tax_id"] is not None:
+            parts.append("P")
+    return " ".join(parts) if parts else "None"
+
+
+def _keyword_item_map(conn, client_id, kind):
+    """(keyword, item_id) pairs sorted longest-first for rule assignment."""
+    pairs = [
+        (row["keyword"], row["item_id"])
+        for row in lists_service.keyword_items(conn, client_id, kind)
+    ]
+    return sorted(pairs, key=lambda pair: len(pair[0]), reverse=True)
+
+
+def _keyword_item_hit(text, pairs):
+    for keyword, item_id in pairs:
+        if keyword and keyword in text:
+            return item_id
+    return None
 
 
 def match_statement(
@@ -254,36 +408,48 @@ def match_statement(
     account_type = _account_type(conn, statement_id)
     keywords = [row["keyword"] for row in list_keywords(conn, client_id)]
     return_keywords = [row["keyword"] for row in list_return_keywords(conn, client_id)]
+    deposit_keywords = [row["keyword"] for row in list_deposit_keywords(conn, client_id)]
+    receivable_keywords = [
+        row["keyword"] for row in list_receivable_keywords(conn, client_id)
+    ]
     vendors = vendors_service.list_vendors(conn, client_id)
+    customers = customers_service.list_customers(conn, client_id)
     expense_accounts = _active_expense_accounts(conn, client_id)
     aliases_by_vendor = {
         vendor.id: [a.alias for a in vendors_service.list_aliases(conn, client_id, vendor.id)]
         for vendor in vendors
     }
+    aliases_by_customer = {
+        customer.id: [
+            a.alias for a in customers_service.list_aliases(conn, client_id, customer.id)
+        ]
+        for customer in customers
+    }
+    deposit_keyword_items = _keyword_item_map(conn, client_id, "deposit_type")
+    payment_method_keyword_items = _keyword_item_map(conn, client_id, "payment_method")
 
     rows = conn.execute(
-        "SELECT t.id, t.description, t.direction, t.payee, t.vendor_id, t.expense_account_id, "
-        "t.vendor_source, t.expense_source, t.exclude_reason, p.source AS period_source "
+        "SELECT t.id, t.description, t.direction, t.payee, t.txn_type, t.txn_type_source, "
+        "t.vendor_id, t.expense_account_id, t.customer_id, t.payment_method_id, "
+        "t.deposit_type_id, t.from_account_id, "
+        "t.vendor_source, t.expense_source, t.customer_source, t.payment_method_source, "
+        "t.deposit_type_source, t.from_account_source, p.source AS period_source "
         "FROM transactions t JOIN statement_periods p ON p.id = t.period_id "
         "WHERE t.statement_id = ? ORDER BY t.txn_date, t.id",
         (statement_id,),
     ).fetchall()
 
     cache = _EmbeddingCache(conn, client_id, embedder)
-    updates: list[tuple] = []
+    updates: list[dict] = []
 
     for row in rows:
         is_cheque = row["period_source"] == "cheque" or bool(row["payee"])
-        manual_excluded = row["exclude_reason"] == "manual"
-        manual_included = (
-            row["exclude_reason"] == "manual_include"
-            or row["vendor_source"] == "manual"
-            or row["expense_source"] == "manual"
-        )
-        excluded = False
-        reason = row["exclude_reason"]
+        text = normalize_text(row["description"] or row["payee"])
         notes: list[str] = []
-        if not manual_excluded and not manual_included:
+        manual_type = row["txn_type_source"] == "manual"
+        if manual_type:
+            txn_type = row["txn_type"]
+        else:
             result = classify(
                 account_type=account_type,
                 direction=row["direction"],
@@ -292,79 +458,146 @@ def match_statement(
                 is_cheque=is_cheque,
                 keywords=keywords,
                 return_keywords=return_keywords,
+                deposit_keywords=deposit_keywords,
+                receivable_keywords=receivable_keywords,
             )
-            excluded, reason = result.excluded, result.reason
+            txn_type = result.txn_type
             if result.note:
                 notes.append(result.note)
-        elif manual_excluded:
-            excluded = True
-        else:
-            excluded = False
-            reason = "manual_include"
 
-        vendor_id = row["vendor_id"] if row["vendor_source"] == "manual" else None
-        vendor_source = row["vendor_source"] if row["vendor_source"] == "manual" else ""
-        score = None
-        expense_id = row["expense_account_id"] if row["expense_source"] == "manual" else None
-        expense_source = row["expense_source"] if row["expense_source"] == "manual" else ""
+        def preserved(field, source_field):
+            return row[field] if row[source_field] == "manual" else None
 
-        text = normalize_text(row["description"] or row["payee"])
-        ruled = None
-        if vendor_id is None and not manual_excluded and not manual_included:
-            ruled = _rule_vendor(text, row["payee"], vendors, aliases_by_vendor)
-        if excluded and reason == "deposit" and ruled is not None:
-            excluded, reason = False, ""
+        vendor_id = preserved("vendor_id", "vendor_source")
+        vendor_source = "manual" if vendor_id is not None else ""
+        expense_id = preserved("expense_account_id", "expense_source")
+        expense_source = "manual" if expense_id is not None else ""
+        customer_id = preserved("customer_id", "customer_source")
+        customer_source = "manual" if customer_id is not None else ""
+        payment_method_id = preserved("payment_method_id", "payment_method_source")
+        payment_method_source = "manual" if payment_method_id is not None else ""
+        deposit_type_id = preserved("deposit_type_id", "deposit_type_source")
+        deposit_type_source = "manual" if deposit_type_id is not None else ""
+        from_account_id = preserved("from_account_id", "from_account_source")
+        from_account_source = "manual" if from_account_id is not None else ""
+
+        ruled_vendor = None
+        if txn_type in ("expense", "deposit") and vendor_id is None and not manual_type:
+            ruled_vendor = _rule_vendor(text, row["payee"], vendors, aliases_by_vendor)
+        if txn_type == "deposit" and ruled_vendor is not None:
+            txn_type = "expense"
             notes.append("vendor refund; verify")
 
-        if not excluded:
-            if ruled is not None:
-                vendor_id, vendor_source = ruled, "alias"
+        if txn_type == "expense":
+            if ruled_vendor is not None:
+                vendor_id, vendor_source = ruled_vendor, "alias"
             if vendor_id is not None and expense_id is None and expense_source != "manual":
                 default_id = next(
                     (v.default_expense_account_id for v in vendors if v.id == vendor_id), None
                 )
                 if default_id is not None and any(e["id"] == default_id for e in expense_accounts):
                     expense_id, expense_source = default_id, "vendor_default"
+        elif txn_type == "receivable":
+            if customer_id is None and not manual_type:
+                ruled_customer = _rule_entity(
+                    text, row["payee"], customers, aliases_by_customer
+                )
+                if ruled_customer is not None:
+                    customer_id, customer_source = ruled_customer, "alias"
+            if payment_method_id is None and not manual_type:
+                hit_id = _keyword_item_hit(text, payment_method_keyword_items)
+                if hit_id is not None:
+                    payment_method_id, payment_method_source = hit_id, "keyword"
+        elif txn_type == "deposit":
+            if deposit_type_id is None and not manual_type:
+                hit_id = _keyword_item_hit(text, deposit_keyword_items)
+                if hit_id is not None:
+                    deposit_type_id, deposit_type_source = hit_id, "keyword"
 
         updates.append(
-            [row["id"], vendor_id, expense_id, vendor_source, expense_source, score,
-             int(excluded), reason, "; ".join(notes), False]
+            {
+                "id": row["id"],
+                "txn_type": txn_type,
+                "txn_type_source": row["txn_type_source"],
+                "vendor_id": vendor_id,
+                "vendor_source": vendor_source,
+                "match_score": None,
+                "expense_id": expense_id,
+                "expense_source": expense_source,
+                "expense_score": None,
+                "customer_id": customer_id,
+                "customer_source": customer_source,
+                "customer_score": None,
+                "payment_method_id": payment_method_id,
+                "payment_method_source": payment_method_source,
+                "payment_method_score": None,
+                "deposit_type_id": deposit_type_id,
+                "deposit_type_source": deposit_type_source,
+                "deposit_type_score": None,
+                "from_account_id": from_account_id,
+                "from_account_source": from_account_source,
+                "notes": "; ".join(notes),
+            }
         )
 
     if embedder is not None:
         _embed_pass(
             conn, cache, updates, rows, vendors, aliases_by_vendor, expense_accounts,
+            customers, aliases_by_customer,
+            lists_service.list_items(conn, client_id, "payment_method"),
             client_id, statement_id,
         )
 
     with conn:
         conn.executemany(
-            "UPDATE transactions SET vendor_id = ?, expense_account_id = ?, vendor_source = ?, "
-            "expense_source = ?, match_score = ?, excluded = ?, exclude_reason = ?, "
-            "match_notes = ? WHERE id = ?",
+            "UPDATE transactions SET txn_type = ?, txn_type_source = ?, vendor_id = ?, "
+            "vendor_source = ?, expense_account_id = ?, expense_source = ?, expense_score = ?, "
+            "customer_id = ?, customer_source = ?, customer_score = ?, "
+            "payment_method_id = ?, payment_method_source = ?, payment_method_score = ?, "
+            "deposit_type_id = ?, deposit_type_source = ?, deposit_type_score = ?, "
+            "from_account_id = ?, from_account_source = ?, match_score = ?, "
+            "excluded = 0, exclude_reason = '', match_notes = ? WHERE id = ?",
             [
-                (u[1], u[2], u[3], u[4], u[5], u[6], u[7], u[8], u[0])
+                (
+                    u["txn_type"], u["txn_type_source"], u["vendor_id"], u["vendor_source"],
+                    u["expense_id"], u["expense_source"], u["expense_score"],
+                    u["customer_id"], u["customer_source"], u["customer_score"],
+                    u["payment_method_id"], u["payment_method_source"],
+                    u["payment_method_score"],
+                    u["deposit_type_id"], u["deposit_type_source"], u["deposit_type_score"],
+                    u["from_account_id"], u["from_account_source"], u["match_score"],
+                    u["notes"], u["id"],
+                )
                 for u in updates
             ],
         )
 
 
-def _history_references(conn, client_id, statement_id, vendor_ids, expense_ids):
+def _history_references(
+    conn, client_id, statement_id, vendor_ids, expense_ids,
+    customer_ids=(), payment_method_ids=(),
+):
     """Past transaction descriptions (other statements, any source) to use as
     embedding references, split into manual and other buckets per vendor /
-    expense account. Manual matchings are preferred over all other candidates.
+    expense account / customer / payment method. Manual matchings are
+    preferred over all other candidates.
     """
     buckets: dict[str, dict[int, list[str]]] = {
         "vendor_manual": {},
         "vendor_other": {},
         "expense_manual": {},
         "expense_other": {},
+        "customer_manual": {},
+        "customer_other": {},
+        "payment_method_manual": {},
+        "payment_method_other": {},
     }
     rows = conn.execute(
         "SELECT t.vendor_id, t.vendor_source, t.expense_account_id, t.expense_source, "
+        "t.customer_id, t.customer_source, t.payment_method_id, t.payment_method_source, "
         "t.description, t.payee FROM transactions t "
         "JOIN statements s ON s.id = t.statement_id "
-        "WHERE s.client_id = ? AND t.statement_id != ? AND t.excluded = 0 "
+        "WHERE s.client_id = ? AND t.statement_id != ? "
         "ORDER BY t.txn_date DESC, t.id DESC",
         (client_id, statement_id),
     ).fetchall()
@@ -381,6 +614,18 @@ def _history_references(conn, client_id, statement_id, vendor_ids, expense_ids):
                 row["expense_source"],
                 ("expense_manual", "expense_other"),
                 expense_ids,
+            ),
+            (
+                row["customer_id"],
+                row["customer_source"],
+                ("customer_manual", "customer_other"),
+                customer_ids,
+            ),
+            (
+                row["payment_method_id"],
+                row["payment_method_source"],
+                ("payment_method_manual", "payment_method_other"),
+                payment_method_ids,
             ),
         ):
             if ref_id is None or ref_id not in valid_ids:
@@ -413,12 +658,18 @@ def _best_over_floor(vector, tiers, floor):
 
 def _embed_pass(
     conn, cache, updates, rows, vendors, aliases_by_vendor, expense_accounts,
+    customers, aliases_by_customer, payment_methods,
     client_id, statement_id,
 ) -> None:
     by_id = {row["id"]: row for row in rows}
     vendor_ids = {vendor.id for vendor in vendors}
     expense_ids = {e["id"] for e in expense_accounts}
-    history = _history_references(conn, client_id, statement_id, vendor_ids, expense_ids)
+    customer_ids = {customer.id for customer in customers}
+    payment_method_ids = {method.id for method in payment_methods}
+    history = _history_references(
+        conn, client_id, statement_id, vendor_ids, expense_ids,
+        customer_ids, payment_method_ids,
+    )
 
     vendor_manual_texts = [
         (vendor_id, text)
@@ -456,46 +707,94 @@ def _embed_pass(
         _candidates(cache, "expense_account", expense_other_texts),
     ]
 
-    needed = [u for u in updates if not u[6] and u[1] is None and u[3] != "manual"]
-    if needed and any(vendor_tiers):
-        texts = {u[0]: normalize_text(by_id[u[0]]["description"] or by_id[u[0]]["payee"]) for u in needed}
-        vectors = cache.embed_texts(list(texts.values()))
-        vectors_by_text = dict(zip(texts.values(), vectors, strict=True))
-        for update in needed:
-            best = _best_over_floor(
-                vectors_by_text[texts[update[0]]], vendor_tiers, VENDOR_GUESS_FLOOR
-            )
-            if best is not None:
-                update[1], update[3], update[5] = best[0], "embedding", best[1]
-                if best[1] < VENDOR_CONFIDENT:
-                    update[8] = (update[8] + "; " if update[8] else "") + "vendor guessed; verify"
+    def _tiers(cache_kind, manual_bucket, other_bucket, named_items, aliases_by_item):
+        manual_texts = [
+            (ref_id, text)
+            for ref_id, texts in history[manual_bucket].items()
+            for text in texts
+        ]
+        other_texts: list[tuple[int, str]] = []
+        for item in named_items:
+            other_texts.append((item.id, item.name))
+            for alias in aliases_by_item.get(item.id, []):
+                other_texts.append((item.id, alias))
+        other_texts.extend(
+            (ref_id, text)
+            for ref_id, texts in history[other_bucket].items()
+            for text in texts
+        )
+        return [
+            _candidates(cache, cache_kind, manual_texts),
+            _candidates(cache, cache_kind, other_texts),
+        ]
 
-    expense_needed = [
-        u for u in updates if not u[6] and u[2] is None and u[4] != "manual"
-    ]
-    if expense_needed and any(expense_tiers):
+    customer_tiers = _tiers(
+        "customer", "customer_manual", "customer_other", customers, aliases_by_customer
+    )
+    payment_method_tiers = _tiers(
+        "payment_method",
+        "payment_method_manual",
+        "payment_method_other",
+        payment_methods,
+        {},
+    )
+
+    def _apply(needed, tiers, floor, confident, id_key, source_key, score_key, note):
+        if not needed or not any(tiers):
+            return
         texts = {
-            u[0]: normalize_text(by_id[u[0]]["description"] or by_id[u[0]]["payee"])
-            for u in expense_needed
+            u["id"]: normalize_text(by_id[u["id"]]["description"] or by_id[u["id"]]["payee"])
+            for u in needed
         }
         usable = {tid: text for tid, text in texts.items() if text}
-        if usable:
-            vectors = cache.embed_texts(list(usable.values()))
-            by_text = dict(zip(usable.values(), vectors, strict=True))
-            for update in expense_needed:
-                text = texts[update[0]]
-                if not text:
-                    continue
-                best = _best_over_floor(
-                    by_text[text], expense_tiers, EXPENSE_GUESS_FLOOR
+        if not usable:
+            return
+        vectors = cache.embed_texts(list(usable.values()))
+        by_text = dict(zip(usable.values(), vectors, strict=True))
+        for update in needed:
+            text = texts[update["id"]]
+            if not text:
+                continue
+            best = _best_over_floor(by_text[text], tiers, floor)
+            if best is not None:
+                update[id_key], update[source_key], update[score_key] = (
+                    best[0],
+                    "embedding",
+                    best[1],
                 )
-                if best is not None:
-                    update[2], update[4] = best[0], "embedding"
-                    if best[1] < EXPENSE_CONFIDENT:
-                        update[8] = (update[8] + "; " if update[8] else "") + "expense account guessed; verify"
+                if best[1] < confident:
+                    update["notes"] = (update["notes"] + "; " if update["notes"] else "") + note
+
+    _apply(
+        [u for u in updates if u["txn_type"] == "expense" and u["vendor_id"] is None
+         and u["vendor_source"] != "manual"],
+        vendor_tiers, VENDOR_GUESS_FLOOR, VENDOR_CONFIDENT,
+        "vendor_id", "vendor_source", "match_score", "vendor guessed; verify",
+    )
+    _apply(
+        [u for u in updates if u["txn_type"] == "expense" and u["expense_id"] is None
+         and u["expense_source"] != "manual"],
+        expense_tiers, EXPENSE_GUESS_FLOOR, EXPENSE_CONFIDENT,
+        "expense_id", "expense_source", "expense_score",
+        "expense account guessed; verify",
+    )
+    _apply(
+        [u for u in updates if u["txn_type"] == "receivable" and u["customer_id"] is None
+         and u["customer_source"] != "manual"],
+        customer_tiers, CUSTOMER_GUESS_FLOOR, CUSTOMER_CONFIDENT,
+        "customer_id", "customer_source", "customer_score", "customer guessed; verify",
+    )
+    _apply(
+        [u for u in updates if u["txn_type"] == "receivable"
+         and u["payment_method_id"] is None and u["payment_method_source"] != "manual"],
+        payment_method_tiers, PAYMENT_METHOD_GUESS_FLOOR, PAYMENT_METHOD_CONFIDENT,
+        "payment_method_id", "payment_method_source", "payment_method_score",
+        "payment method guessed; verify",
+    )
 
 
-_KEEP_TAX = object()
+_KEEP = object()
+_KEEP_TAX = _KEEP
 
 
 def _check_tax(
@@ -515,16 +814,54 @@ def _check_tax(
         raise ValidationError("Choose an active tax for this client.")
 
 
+def _check_customer(conn, client_id, customer_id, current_id):
+    if customer_id is None or customer_id == current_id:
+        return
+    try:
+        customer = customers_service.get_customer(conn, client_id, customer_id)
+    except NotFoundError:
+        raise ValidationError("Choose an active customer.")
+    if customer.archived:
+        raise ValidationError("Choose an active customer.")
+
+
+def _check_list_item(conn, client_id, kind, item_id, current_id):
+    if item_id is None or item_id == current_id:
+        return
+    try:
+        item = lists_service.get_item(conn, client_id, kind, item_id)
+    except NotFoundError:
+        raise ValidationError("Choose an active option for this client.")
+    if item.archived:
+        raise ValidationError("Choose an active option for this client.")
+
+
+def _check_account(conn, client_id, account_id, current_id):
+    if account_id is None or account_id == current_id:
+        return
+    row = conn.execute(
+        "SELECT archived FROM accounts WHERE id = ? AND client_id = ?",
+        (account_id, client_id),
+    ).fetchone()
+    if row is None or row["archived"]:
+        raise ValidationError("Choose an active account for this client.")
+
+
 def assign_transaction(
     conn: sqlite3.Connection,
     client_id: int,
     statement_id: int,
     transaction_id: int,
-    vendor_id: int | None,
-    expense_account_id: int | None,
-    included: bool,
-    hst_gst_tax_id: int | None | object = _KEEP_TAX,
-    pst_tax_id: int | None | object = _KEEP_TAX,
+    vendor_id: int | None = None,
+    expense_account_id: int | None = None,
+    *,
+    hst_gst_tax_id=_KEEP,
+    pst_tax_id=_KEEP,
+    txn_type=_KEEP,
+    customer_id=_KEEP,
+    payment_method_id=_KEEP,
+    deposit_type_id=_KEEP,
+    from_account_id=_KEEP,
 ) -> None:
     get_statement(conn, client_id, statement_id)
     row = conn.execute(
@@ -546,37 +883,90 @@ def assign_transaction(
         if expense is None or expense["archived"]:
             raise ValidationError("Choose an active expense account.")
 
+    def resolve(param, current_id, current_source):
+        if param is _KEEP:
+            return current_id, current_source
+        return param, ("manual" if param is not None else "")
+
+    if txn_type is _KEEP:
+        resolved_type, resolved_type_source = row["txn_type"], row["txn_type_source"]
+    else:
+        if txn_type not in TXN_TYPES:
+            raise ValidationError("Choose a valid transaction type.")
+        if txn_type not in allowed_txn_types(
+            _account_type(conn, statement_id), row["direction"]
+        ):
+            raise ValidationError("That transaction type is not valid for this row.")
+        resolved_type, resolved_type_source = txn_type, "manual"
+
     resolved_hst_gst = (
-        row["hst_gst_tax_id"] if hst_gst_tax_id is _KEEP_TAX else hst_gst_tax_id
+        row["hst_gst_tax_id"] if hst_gst_tax_id is _KEEP else hst_gst_tax_id
     )
-    resolved_pst = row["pst_tax_id"] if pst_tax_id is _KEEP_TAX else pst_tax_id
-    _check_tax(
-        conn, client_id, resolved_hst_gst, "hst_gst", row["hst_gst_tax_id"]
-    )
+    resolved_pst = row["pst_tax_id"] if pst_tax_id is _KEEP else pst_tax_id
+    _check_tax(conn, client_id, resolved_hst_gst, "hst_gst", row["hst_gst_tax_id"])
     _check_tax(conn, client_id, resolved_pst, "pst", row["pst_tax_id"])
+
+    resolved_customer, customer_source = resolve(
+        customer_id, row["customer_id"], row["customer_source"]
+    )
+    resolved_method, method_source = resolve(
+        payment_method_id, row["payment_method_id"], row["payment_method_source"]
+    )
+    resolved_deposit_type, deposit_type_source = resolve(
+        deposit_type_id, row["deposit_type_id"], row["deposit_type_source"]
+    )
+    resolved_from, from_source = resolve(
+        from_account_id, row["from_account_id"], row["from_account_source"]
+    )
+    _check_customer(conn, client_id, resolved_customer, row["customer_id"])
+    _check_list_item(
+        conn, client_id, "payment_method", resolved_method, row["payment_method_id"]
+    )
+    _check_list_item(
+        conn, client_id, "deposit_type", resolved_deposit_type, row["deposit_type_id"]
+    )
+    _check_account(conn, client_id, resolved_from, row["from_account_id"])
 
     with conn:
         conn.execute(
-            "UPDATE transactions SET vendor_id = ?, expense_account_id = ?, "
-            "vendor_source = ?, expense_source = ?, match_score = NULL, excluded = ?, "
-            "exclude_reason = ?, match_notes = '', hst_gst_tax_id = ?, pst_tax_id = ? "
-            "WHERE id = ?",
+            "UPDATE transactions SET txn_type = ?, txn_type_source = ?, vendor_id = ?, "
+            "expense_account_id = ?, vendor_source = ?, expense_source = ?, "
+            "customer_id = ?, customer_source = ?, payment_method_id = ?, "
+            "payment_method_source = ?, deposit_type_id = ?, deposit_type_source = ?, "
+            "from_account_id = ?, from_account_source = ?, match_score = NULL, "
+            "expense_score = NULL, customer_score = NULL, payment_method_score = NULL, "
+            "deposit_type_score = NULL, excluded = 0, exclude_reason = '', "
+            "match_notes = '', hst_gst_tax_id = ?, pst_tax_id = ? WHERE id = ?",
             (
+                resolved_type,
+                resolved_type_source,
                 vendor_id,
                 expense_account_id,
                 "manual" if vendor_id is not None else "",
                 "manual" if expense_account_id is not None else "",
-                int(not included),
-                "manual" if not included else "manual_include",
+                resolved_customer,
+                customer_source,
+                resolved_method,
+                method_source,
+                resolved_deposit_type,
+                deposit_type_source,
+                resolved_from,
+                from_source,
                 resolved_hst_gst,
                 resolved_pst,
                 transaction_id,
             ),
         )
 
-    if vendor_id is not None and included:
+    if vendor_id is not None and resolved_type == "expense":
         _learn_alias(conn, client_id, statement_id, vendor_id, row)
         _propagate_manual(conn, client_id, vendor_id, expense_account_id, row)
+    if (
+        customer_id is not _KEEP
+        and resolved_customer is not None
+        and resolved_type == "receivable"
+    ):
+        _learn_customer_alias(conn, client_id, resolved_customer, row)
 
 
 def _learn_alias(conn, client_id, statement_id, vendor_id, row) -> None:
@@ -589,6 +979,16 @@ def _learn_alias(conn, client_id, statement_id, vendor_id, row) -> None:
         return  # already an alias, or owned by another vendor
 
 
+def _learn_customer_alias(conn, client_id, customer_id, row) -> None:
+    text = normalize_text(row["description"] or row["payee"])[:100]
+    if not text:
+        return
+    try:
+        customers_service.add_alias(conn, client_id, customer_id, text)
+    except ValidationError:
+        return
+
+
 def _propagate_manual(conn, client_id, vendor_id, expense_account_id, source_row) -> None:
     """Apply a manual vendor (and expense, when chosen) to every other included
     transaction for this client whose base description matches."""
@@ -598,7 +998,7 @@ def _propagate_manual(conn, client_id, vendor_id, expense_account_id, source_row
     rows = conn.execute(
         "SELECT t.id, t.description, t.payee FROM transactions t "
         "JOIN statements s ON s.id = t.statement_id "
-        "WHERE s.client_id = ? AND t.id != ? AND t.excluded = 0 "
+        "WHERE s.client_id = ? AND t.id != ? AND t.txn_type = 'expense' "
         "AND t.vendor_id IS NULL AND t.vendor_source != 'manual'",
         (client_id, source_row["id"]),
     ).fetchall()
@@ -619,19 +1019,193 @@ def _propagate_manual(conn, client_id, vendor_id, expense_account_id, source_row
                 )
 
 
-def _rule_vendor(text, payee, vendors, aliases_by_vendor):
+def _get_txn(conn, client_id, statement_id, transaction_id):
+    get_statement(conn, client_id, statement_id)
+    row = conn.execute(
+        "SELECT * FROM transactions WHERE id = ? AND statement_id = ?",
+        (transaction_id, statement_id),
+    ).fetchone()
+    if row is None:
+        raise NotFoundError("Transaction not found.")
+    return row
+
+
+def _combine_date(current_iso: str, full_date=None, year=None, month=None) -> date:
+    try:
+        current = date.fromisoformat(current_iso)
+    except ValueError:
+        raise ValidationError("Stored transaction date is invalid.")
+    if full_date:
+        try:
+            return date.fromisoformat(str(full_date).strip())
+        except ValueError:
+            raise ValidationError("Enter a valid full date (YYYY-MM-DD).")
+    new_year, new_month = current.year, current.month
+    if year not in (None, ""):
+        try:
+            new_year = int(str(year).strip())
+        except ValueError:
+            raise ValidationError("Year must be a four-digit year.")
+    if month not in (None, ""):
+        try:
+            new_month = int(str(month).strip())
+        except ValueError:
+            raise ValidationError("Month must be a number from 1 to 12.")
+    try:
+        return date(new_year, new_month, current.day)
+    except ValueError:
+        raise ValidationError("That year/month is not valid for this date's day.")
+
+
+def update_txn_date(conn, client_id, statement_id, transaction_id, full_date=None, year=None, month=None) -> None:
+    row = _get_txn(conn, client_id, statement_id, transaction_id)
+    new_date = _combine_date(row["txn_date"], full_date, year, month)
+    with conn:
+        conn.execute(
+            "UPDATE transactions SET txn_date = ? WHERE id = ?", (new_date.isoformat(), transaction_id)
+        )
+
+
+def update_txn_amount(conn, client_id, statement_id, transaction_id, amount=None, direction=None) -> None:
+    _get_txn(conn, client_id, statement_id, transaction_id)
+    text = str(amount or "").strip().replace("$", "").replace(",", "")
+    if not text:
+        raise ValidationError("Amount is required.")
+    try:
+        value = Decimal(text)
+    except InvalidOperation:
+        raise ValidationError("Amount must be a number, for example 123.45.")
+    scaled = value * 100
+    if value < 0 or scaled != scaled.to_integral_value():
+        raise ValidationError("Amount must be zero or more, with at most two decimal places.")
+    cents = int(scaled)
+    if direction not in (None, "") and direction not in ("debit", "credit"):
+        raise ValidationError("Choose debit or credit.")
+    with conn:
+        if direction:
+            conn.execute(
+                "UPDATE transactions SET amount_cents = ?, direction = ? WHERE id = ?",
+                (cents, direction, transaction_id),
+            )
+        else:
+            conn.execute(
+                "UPDATE transactions SET amount_cents = ? WHERE id = ?", (cents, transaction_id)
+            )
+
+
+def update_txn_description(conn, client_id, statement_id, transaction_id, description=None) -> None:
+    _get_txn(conn, client_id, statement_id, transaction_id)
+    text = str(description or "").strip()
+    if not text:
+        raise ValidationError("Description is required.")
+    if len(text) > 1000:
+        raise ValidationError("Description must be 1000 characters or fewer.")
+    with conn:
+        conn.execute(
+            "UPDATE transactions SET description = ? WHERE id = ?", (text, transaction_id)
+        )
+
+
+def _bulk_rows(conn, client_id, statement_id, transaction_ids):
+    get_statement(conn, client_id, statement_id)
+    ids = list(dict.fromkeys(int(t) for t in transaction_ids))
+    if not ids:
+        raise ValidationError("Select at least one transaction.")
+    placeholders = ", ".join("?" for _ in ids)
+    rows = conn.execute(
+        f"SELECT * FROM transactions WHERE statement_id = ? AND id IN ({placeholders})",
+        (statement_id, *ids),
+    ).fetchall()
+    if len(rows) != len(ids):
+        raise NotFoundError("Transaction not found.")
+    return rows
+
+
+def bulk_update_txn_dates(conn, client_id, statement_id, transaction_ids, full_date=None, year=None, month=None) -> None:
+    rows = _bulk_rows(conn, client_id, statement_id, transaction_ids)
+    updates = [
+        (_combine_date(row["txn_date"], full_date, year, month).isoformat(), row["id"])
+        for row in rows
+    ]
+    with conn:
+        conn.executemany("UPDATE transactions SET txn_date = ? WHERE id = ?", updates)
+
+
+def bulk_set_txn_type(conn, client_id, statement_id, transaction_ids, txn_type) -> None:
+    if txn_type not in TXN_TYPES:
+        raise ValidationError("Choose a valid transaction type.")
+    rows = _bulk_rows(conn, client_id, statement_id, transaction_ids)
+    account_type = _account_type(conn, statement_id)
+    for row in rows:
+        if txn_type not in allowed_txn_types(account_type, row["direction"]):
+            raise ValidationError("That transaction type is not valid for every selected row.")
+    with conn:
+        conn.executemany(
+            "UPDATE transactions SET txn_type = ?, txn_type_source = 'manual' WHERE id = ?",
+            [(txn_type, row["id"]) for row in rows],
+        )
+
+
+def bulk_set_tax(conn, client_id, statement_id, transaction_ids, kind, tax_id) -> None:
+    if kind not in ("hst_gst", "pst"):
+        raise ValidationError("Choose HST/GST or PST.")
+    rows = _bulk_rows(conn, client_id, statement_id, transaction_ids)
+    for row in rows:
+        _check_tax(conn, client_id, tax_id, kind, row[f"{kind}_tax_id"])
+    column = "hst_gst_tax_id" if kind == "hst_gst" else "pst_tax_id"
+    with conn:
+        for row in rows:
+            if row["txn_type"] == "payment":
+                continue
+            conn.execute(
+                f"UPDATE transactions SET {column} = ? WHERE id = ?", (tax_id, row["id"])
+            )
+
+
+def bulk_assign_field(conn, client_id, statement_id, transaction_ids, field, value_id) -> None:
+    expected = {
+        "vendor": "expense",
+        "expense": "expense",
+        "customer": "receivable",
+        "payment_method": "receivable",
+        "deposit_type": "deposit",
+        "from_account": "payment",
+    }.get(field)
+    if expected is None:
+        raise ValidationError("Unknown bulk assignment.")
+    rows = _bulk_rows(conn, client_id, statement_id, transaction_ids)
+    if any(row["txn_type"] != expected for row in rows):
+        raise ValidationError(
+            f"Select only {TXN_TYPE_LABELS[expected]} transactions for this assignment."
+        )
+    for row in rows:
+        if field == "vendor":
+            assign_transaction(conn, client_id, statement_id, row["id"], value_id, row["expense_account_id"])
+        elif field == "expense":
+            assign_transaction(conn, client_id, statement_id, row["id"], row["vendor_id"], value_id)
+        elif field == "customer":
+            assign_transaction(conn, client_id, statement_id, row["id"], row["vendor_id"], row["expense_account_id"], customer_id=value_id)
+        elif field == "payment_method":
+            assign_transaction(conn, client_id, statement_id, row["id"], row["vendor_id"], row["expense_account_id"], payment_method_id=value_id)
+        elif field == "deposit_type":
+            assign_transaction(conn, client_id, statement_id, row["id"], row["vendor_id"], row["expense_account_id"], deposit_type_id=value_id)
+        elif field == "from_account":
+            assign_transaction(conn, client_id, statement_id, row["id"], row["vendor_id"], row["expense_account_id"], from_account_id=value_id)
+
+
+def _rule_entity(text, payee, items, aliases_by_item):
     payee_norm = normalize_text(payee)
     if payee_norm:
-        for vendor in vendors:
-            if normalize_text(vendor.name) == payee_norm:
-                return vendor.id
-            if payee_norm in {normalize_text(a) for a in aliases_by_vendor.get(vendor.id, [])}:
-                return vendor.id
-    best: tuple[int, int] | None = None  # (vendor id, alias length)
+        for item in items:
+            if normalize_text(item.name) == payee_norm:
+                return item.id
+            if payee_norm in {normalize_text(a) for a in aliases_by_item.get(item.id, [])}:
+                return item.id
+    best: tuple[int, int] | None = None  # (item id, alias length)
     text_signature = base_signature(text)
-    for vendor in vendors:
-        candidates = [normalize_text(vendor.name)] + [
-            normalize_text(a) for a in aliases_by_vendor.get(vendor.id, [])
+    for item in items:
+        candidates = [normalize_text(item.name)] + [
+            normalize_text(a) for a in aliases_by_item.get(item.id, [])
         ]
         for candidate in candidates:
             if not candidate:
@@ -640,8 +1214,12 @@ def _rule_vendor(text, payee, vendors, aliases_by_vendor):
                 text_signature and base_signature(candidate) == text_signature
             ):
                 if best is None or len(candidate) > best[1]:
-                    best = (vendor.id, len(candidate))
+                    best = (item.id, len(candidate))
     return best[0] if best else None
+
+
+def _rule_vendor(text, payee, vendors, aliases_by_vendor):
+    return _rule_entity(text, payee, vendors, aliases_by_vendor)
 
 
 def _active_expense_accounts(conn, client_id):

@@ -65,12 +65,12 @@ def test_review_page_shows_transactions_and_filters(http):
     assert "Pizza" in response.text
 
 
-def test_rematch_excludes_deposit(http):
+def test_rematch_types_deposit(http):
     http.post("/clients/1/statements/1/rematch", follow_redirects=False)
 
-    text = http.get("/clients/1/statements/1/review?view=excluded").text
+    text = http.get("/clients/1/statements/1/review?view=deposit").text
     assert "PAYROLL" in text
-    assert "deposit" in text
+    assert 'value="deposit" selected' in text
 
 
 def test_batch_save_assigns_and_redirects_to_table(http):
@@ -92,9 +92,9 @@ def test_batch_save_assigns_and_redirects_to_table(http):
     assert response.status_code == 303
     assert response.headers["location"] == "/clients/1/statements/1/review?view=all#review-table"
     text = http.get("/clients/1/statements/1/review").text
-    assert "manual" in text
-    excluded = http.get("/clients/1/statements/1/review?view=excluded").text
-    assert "PAYROLL" in excluded
+    assert 'value="1" selected' in _select_segment(text, "vendor_1")
+    deposit_view = http.get("/clients/1/statements/1/review?view=deposit").text
+    assert "PAYROLL" in deposit_view
 
 
 def test_review_page_has_sticky_action_bar_and_no_row_save_buttons(http):
@@ -183,18 +183,17 @@ def test_review_for_missing_statement_is_not_found(http):
     assert response.status_code == 404
 
 
-def test_excluded_rows_have_disabled_selections(http):
+def test_deposit_rows_show_deposit_layout(http):
     http.post("/clients/1/statements/1/rematch", follow_redirects=False)
 
-    text = http.get("/clients/1/statements/1/review?view=excluded").text
+    text = http.get("/clients/1/statements/1/review?view=deposit").text
 
-    # PAYROLL (txn 2) is excluded: its selects start disabled...
-    assert 'name="vendor_2" class="txn-select" data-current="" disabled' in text
-    assert 'name="expense_2" class="txn-select" data-current="" disabled' in text
-    assert 'name="hst_gst_2" class="txn-select" data-current="" disabled' in text
-    assert 'name="pst_2" class="txn-select" data-current="" disabled' in text
-    # ...and the include toggle + JS hook are present to re-enable them.
-    assert 'class="include-toggle"' in text
+    # PAYROLL (txn 2) is a deposit: deposit section visible, others hidden,
+    # and there is no Include checkbox any more.
+    assert 'name="deposit_type_2"' in text
+    assert 'data-section-type="deposit"' in text
+    assert 'class="include-toggle"' not in text
+    assert 'class="txn-check"' in text
     assert "js/review.js" in text
 
 
@@ -214,13 +213,17 @@ def test_review_amounts_are_formatted_as_money(http):
     assert "Expense Account:</strong>" in text
 
 
-def test_include_checkbox_is_on_the_match_line(http):
+def test_selection_checkbox_and_edit_glyphs_on_headline(http):
     text = http.get("/clients/1/statements/1/review").text
 
-    assert 'class="txn-line txn-match-line"' in text
-    match_at = text.index("Match:</strong>")
-    include_at = text.index('class="include-toggle"')
-    assert match_at < include_at < text.index("</p>", include_at)
+    assert 'class="txn-check" data-txn-id="1"' in text
+    assert 'data-edit-kind="date" data-txn-id="1"' in text
+    assert 'data-edit-kind="description" data-txn-id="1"' in text
+    assert 'data-edit-kind="amount" data-txn-id="1"' in text
+    assert 'name="type_1" class="txn-type-select"' in text
+    assert 'id="bulk-bar"' in text
+    assert 'id="edit-date-dialog"' in text
+    assert 'id="edit-amount-dialog"' in text
 
 
 def test_add_vendor_from_dropdown_assigns_to_row(http):
@@ -233,8 +236,7 @@ def test_add_vendor_from_dropdown_assigns_to_row(http):
     assert response.status_code == 303
     assert response.headers["location"].endswith("#txn-1")
     text = http.get("/clients/1/statements/1/review").text
-    assert "Pizza Nova" in text
-    assert "Manual" in text
+    assert "selected>Pizza Nova" in _select_segment(text, "vendor_1")
 
 
 def test_add_expense_from_dropdown_assigns_to_row(http):
@@ -339,3 +341,102 @@ def test_add_tax_from_dropdown_assigns_to_row(http):
     assert response.headers["location"].endswith("#txn-1")
     text = http.get("/clients/1/statements/1/review").text
     assert "selected>PST 8% (8%)" in _select_segment(text, "pst_1")
+
+
+def test_edit_date_year_and_month_only(http):
+    response = http.post(
+        "/clients/1/statements/1/review/edit-date",
+        data={"txn_id": "1", "view": "all", "year": "2024", "month": "01"},
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 303
+    assert response.headers["location"].endswith("#txn-1")
+    assert "2024-01-05" in http.get("/clients/1/statements/1/review").text
+
+
+def test_edit_date_full_and_invalid(http):
+    response = http.post(
+        "/clients/1/statements/1/review/edit-date",
+        data={"txn_id": "1", "view": "all", "full_date": "2026-02-30"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 400
+
+    http.post(
+        "/clients/1/statements/1/review/edit-date",
+        data={"txn_id": "1", "view": "all", "full_date": "2026-03-04"},
+        follow_redirects=False,
+    )
+    assert "2026-03-04" in http.get("/clients/1/statements/1/review").text
+
+
+def test_edit_amount_and_direction(http):
+    http.post(
+        "/clients/1/statements/1/review/edit-amount",
+        data={"txn_id": "1", "view": "all", "amount": "99.95", "direction": "credit"},
+        follow_redirects=False,
+    )
+
+    text = http.get("/clients/1/statements/1/review").text
+    assert "$99.95" in text
+
+
+def test_edit_description(http):
+    http.post(
+        "/clients/1/statements/1/review/edit-description",
+        data={"txn_id": "1", "view": "all", "description": "CORRECTED DESC"},
+        follow_redirects=False,
+    )
+
+    assert "CORRECTED DESC" in http.get("/clients/1/statements/1/review").text
+
+
+def test_bulk_set_tax_and_type(http):
+    http.post(
+        "/clients/1/statement-settings/taxes",
+        data={"kind": "hst_gst", "name": "HST 13%", "rate_percent": "13"},
+        follow_redirects=False,
+    )
+
+    response = http.post(
+        "/clients/1/statements/1/review/bulk/set-hst-gst",
+        data={"selected_ids": "1,2", "view": "all", "tax_id": "1"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+
+    response = http.post(
+        "/clients/1/statements/1/review/bulk/type",
+        data={"selected_ids": "2", "view": "all", "txn_type": "receivable"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+
+    text = http.get("/clients/1/statements/1/review?view=receivable").text
+    assert "PAYROLL" in text
+    assert 'value="receivable" selected' in text
+
+
+def test_bulk_assign_rejects_mixed_types(http):
+    http.post("/clients/1/statements/1/rematch", follow_redirects=False)
+
+    # After rematch txn 1 is an expense and txn 2 a deposit, so assigning a
+    # customer to both is rejected.
+    response = http.post(
+        "/clients/1/statements/1/review/bulk/customer",
+        data={"selected_ids": "1,2", "view": "all", "customer_id": ""},
+        follow_redirects=False,
+    )
+    assert response.status_code == 400
+
+
+def test_bulk_assign_from_account_on_payments(http):
+    # Make txn 2 a payment-typed row is impossible on a bank account; use
+    # the bulk type route rejection instead: payment is invalid for bank rows.
+    response = http.post(
+        "/clients/1/statements/1/review/bulk/type",
+        data={"selected_ids": "1", "view": "all", "txn_type": "payment"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 400

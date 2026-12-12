@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+
+{% block title %}{{ customer.name }} - {{ client.name }}{% endblock %}
+
+{% block content %}
+<p><a href="/clients/{{ client.id }}/customers">&larr; Customers</a></p>
+
+<h1>
+    {{ customer.name }}
+    {% if customer.archived %}<small>(archived)</small>{% endif %}
+</h1>
+
+{% if error %}
+<p role="alert" class="error">{{ error }}</p>
+{% endif %}
+
+<p>
+    Status: {% if customer.archived %}Archived{% else %}Active{% endif %}
+    &middot; <a href="/clients/{{ client.id }}/customers">Edit on the customers list</a>
+</p>
+
+<section>
+    <h2>Aliases</h2>
+    <p><small>Text that identifies this customer on statements, for example <code>ACME PAYMENT RECEIVED</code>. Matching ignores case and extra spaces. Each alias can belong to only one customer per client.</small></p>
+    {% if aliases %}
+    <table>
+        <thead>
+            <tr>
+                <th>Alias</th>
+                <th></th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for alias in aliases %}
+            <tr>
+                <td><code>{{ alias.alias }}</code></td>
+                <td class="actions">
+                    <form method="post" action="/clients/{{ client.id }}/customers/{{ customer.id }}/aliases/{{ alias.id }}/delete">
+                        <button type="submit" class="secondary outline">Remove</button>
+                    </form>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+    <p>No aliases yet.</p>
+    {% endif %}
+
+    <article>
+        <h3>Add alias</h3>
+        <form method="post" action="/clients/{{ client.id }}/customers/{{ customer.id }}/aliases">
+            <label>Alias
+                <input name="alias" required maxlength="100" placeholder="e.g. ACME PAYMENT RECEIVED">
+            </label>
+            <button type="submit">Add alias</button>
+        </form>
+    </article>
+</section>
+{% endblock %}

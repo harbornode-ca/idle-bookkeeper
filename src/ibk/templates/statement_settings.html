@@ -15,7 +15,7 @@
     {% if show_archived %}
     <a href="/clients/{{ client.id }}/statement-settings">Hide archived</a>
     {% else %}
-    <a href="/clients/{{ client.id }}/statement-settings?show_archived=1">Show archived ({{ archived_hst_count + archived_pst_count }})</a>
+    <a href="/clients/{{ client.id }}/statement-settings?show_archived=1">Show archived ({{ archived_hst_count + archived_pst_count + archived_deposit_type_count + archived_payment_method_count }})</a>
     {% endif %}
 </p>
 
@@ -71,6 +71,166 @@
         </div>
         <button type="submit" class="secondary outline">Add keyword</button>
     </form>
+</article>
+
+<article>
+    <h2>Deposit keywords</h2>
+    <p><small>Bank credits containing these words are identified as deposits. Removing a seeded keyword removes it for this client only. Changes apply on Rematch.</small></p>
+    <ul>
+        {% for keyword in deposit_keywords %}
+        <li>
+            {{ keyword.keyword }}
+            <form method="post" action="/clients/{{ client.id }}/statement-settings/deposit-keywords/{{ keyword.id }}/delete" class="inline-form">
+                <input type="hidden" name="show_archived" value="{{ '1' if show_archived else '' }}">
+                <button type="submit" class="link-button">remove</button>
+            </form>
+        </li>
+        {% else %}
+        <li><small>No deposit keywords.</small></li>
+        {% endfor %}
+    </ul>
+    <form method="post" action="/clients/{{ client.id }}/statement-settings/deposit-keywords">
+        <input type="hidden" name="show_archived" value="{{ '1' if show_archived else '' }}">
+        <div class="grid">
+            <label>New keyword for this client
+                <input name="keyword" value="{{ deposit_keyword_form.keyword }}" maxlength="60">
+            </label>
+        </div>
+        <button type="submit" class="secondary outline">Add keyword</button>
+    </form>
+</article>
+
+<article>
+    <h2>Receivable keywords</h2>
+    <p><small>Transactions containing these words are identified as payments from customers (receivables). Removing a seeded keyword removes it for this client only. Changes apply on Rematch.</small></p>
+    <ul>
+        {% for keyword in receivable_keywords %}
+        <li>
+            {{ keyword.keyword }}
+            <form method="post" action="/clients/{{ client.id }}/statement-settings/receivable-keywords/{{ keyword.id }}/delete" class="inline-form">
+                <input type="hidden" name="show_archived" value="{{ '1' if show_archived else '' }}">
+                <button type="submit" class="link-button">remove</button>
+            </form>
+        </li>
+        {% else %}
+        <li><small>No receivable keywords.</small></li>
+        {% endfor %}
+    </ul>
+    <form method="post" action="/clients/{{ client.id }}/statement-settings/receivable-keywords">
+        <input type="hidden" name="show_archived" value="{{ '1' if show_archived else '' }}">
+        <div class="grid">
+            <label>New keyword for this client
+                <input name="keyword" value="{{ receivable_keyword_form.keyword }}" maxlength="60">
+            </label>
+        </div>
+        <button type="submit" class="secondary outline">Add keyword</button>
+    </form>
+</article>
+
+<article>
+    <h2>Deposit types</h2>
+    <p><small>Types for deposit transactions. Keywords identify a type automatically on Rematch. Archiving hides a type from dropdowns but keeps existing assignments.</small></p>
+    <div class="add-account">
+        <button type="button" data-open-dialog="add-deposit-types">Add deposit type</button>
+    </div>
+    {% if deposit_types %}
+    <table>
+        <thead><tr><th>Name</th><th>Keywords</th><th>Status</th><th class="actions"></th></tr></thead>
+        <tbody>
+            {% for item in deposit_types %}
+            <tr>
+                <td>{{ item.name }}</td>
+                <td>
+                    {% for kw in deposit_type_keywords[item.id] %}
+                    {{ kw.keyword }}
+                    <form method="post" action="/clients/{{ client.id }}/statement-settings/deposit-types/{{ item.id }}/keywords/{{ kw.id }}/delete" class="inline-form">
+                        <input type="hidden" name="show_archived" value="{{ '1' if show_archived else '' }}">
+                        <button type="submit" class="link-button">remove</button>
+                    </form>
+                    {% else %}<small>None</small>{% endfor %}
+                </td>
+                <td>{% if item.archived %}Archived{% else %}Active{% endif %}</td>
+                <td class="actions">
+                    <form method="post" action="/clients/{{ client.id }}/statement-settings/deposit-types/{{ item.id }}/{{ 'restore' if item.archived else 'archive' }}">
+                        <input type="hidden" name="show_archived" value="{{ '1' if show_archived else '' }}">
+                        <button type="submit" class="secondary outline">{{ 'Restore' if item.archived else 'Archive' }}</button>
+                    </form>
+                    <button type="button" class="outline" data-open-dialog="edit-deposit_type-{{ item.id }}">Edit</button>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    <form method="post" action="/clients/{{ client.id }}/statement-settings/deposit-types/keywords/add" id="deposit-type-keyword-form">
+        <div class="grid">
+            <label>Deposit type
+                <select name="item_id" required>
+                    {% for item in deposit_types %}{% if not item.archived %}<option value="{{ item.id }}">{{ item.name }}</option>{% endif %}{% endfor %}
+                </select>
+            </label>
+            <label>Keyword
+                <input name="keyword" maxlength="60">
+            </label>
+        </div>
+        <input type="hidden" name="show_archived" value="{{ '1' if show_archived else '' }}">
+        <button type="submit" class="secondary outline">Add keyword to deposit type</button>
+    </form>
+    {% else %}
+    <p>No deposit types yet. Use Add deposit type to create one.</p>
+    {% endif %}
+</article>
+
+<article>
+    <h2>Payment methods</h2>
+    <p><small>Methods for receivable (customer payment) transactions. Keywords identify a method automatically on Rematch. Archiving hides a method from dropdowns but keeps existing assignments.</small></p>
+    <div class="add-account">
+        <button type="button" data-open-dialog="add-payment-methods">Add payment method</button>
+    </div>
+    {% if payment_methods %}
+    <table>
+        <thead><tr><th>Name</th><th>Keywords</th><th>Status</th><th class="actions"></th></tr></thead>
+        <tbody>
+            {% for item in payment_methods %}
+            <tr>
+                <td>{{ item.name }}</td>
+                <td>
+                    {% for kw in payment_method_keywords[item.id] %}
+                    {{ kw.keyword }}
+                    <form method="post" action="/clients/{{ client.id }}/statement-settings/payment-methods/{{ item.id }}/keywords/{{ kw.id }}/delete" class="inline-form">
+                        <input type="hidden" name="show_archived" value="{{ '1' if show_archived else '' }}">
+                        <button type="submit" class="link-button">remove</button>
+                    </form>
+                    {% else %}<small>None</small>{% endfor %}
+                </td>
+                <td>{% if item.archived %}Archived{% else %}Active{% endif %}</td>
+                <td class="actions">
+                    <form method="post" action="/clients/{{ client.id }}/statement-settings/payment-methods/{{ item.id }}/{{ 'restore' if item.archived else 'archive' }}">
+                        <input type="hidden" name="show_archived" value="{{ '1' if show_archived else '' }}">
+                        <button type="submit" class="secondary outline">{{ 'Restore' if item.archived else 'Archive' }}</button>
+                    </form>
+                    <button type="button" class="outline" data-open-dialog="edit-payment_method-{{ item.id }}">Edit</button>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    <form method="post" action="/clients/{{ client.id }}/statement-settings/payment-methods/keywords/add" id="payment-method-keyword-form">
+        <div class="grid">
+            <label>Payment method
+                <select name="item_id" required>
+                    {% for item in payment_methods %}{% if not item.archived %}<option value="{{ item.id }}">{{ item.name }}</option>{% endif %}{% endfor %}
+                </select>
+            </label>
+            <label>Keyword
+                <input name="keyword" maxlength="60">
+            </label>
+        </div>
+        <input type="hidden" name="show_archived" value="{{ '1' if show_archived else '' }}">
+        <button type="submit" class="secondary outline">Add keyword to payment method</button>
+    </form>
+    {% else %}
+    <p>No payment methods yet. Use Add payment method to create one.</p>
+    {% endif %}
 </article>
 
 <article>
@@ -199,6 +359,70 @@
             <footer class="dialog-actions">
                 <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
                 <button type="submit">Save tax</button>
+            </footer>
+        </form>
+    </article>
+</dialog>
+{% endfor %}
+
+<dialog id="add-deposit-types" {% if error_dialog == "add-deposit-types" %}open{% endif %}>
+    <article>
+        <header><strong>Add deposit type</strong></header>
+        {% if error_dialog == "add-deposit-types" and error %}<p role="alert" class="error">{{ error }}</p>{% endif %}
+        <form method="post" action="/clients/{{ client.id }}/statement-settings/deposit-types">
+            <input type="hidden" name="show_archived" value="{{ '1' if show_archived else '' }}">
+            <label>Name <input name="name" required maxlength="120" autofocus></label>
+            <footer class="dialog-actions">
+                <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
+                <button type="submit">Add deposit type</button>
+            </footer>
+        </form>
+    </article>
+</dialog>
+
+<dialog id="add-payment-methods" {% if error_dialog == "add-payment-methods" %}open{% endif %}>
+    <article>
+        <header><strong>Add payment method</strong></header>
+        {% if error_dialog == "add-payment-methods" and error %}<p role="alert" class="error">{{ error }}</p>{% endif %}
+        <form method="post" action="/clients/{{ client.id }}/statement-settings/payment-methods">
+            <input type="hidden" name="show_archived" value="{{ '1' if show_archived else '' }}">
+            <label>Name <input name="name" required maxlength="120" autofocus></label>
+            <footer class="dialog-actions">
+                <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
+                <button type="submit">Add payment method</button>
+            </footer>
+        </form>
+    </article>
+</dialog>
+
+{% for item in deposit_types %}
+<dialog id="edit-deposit_type-{{ item.id }}" {% if error_dialog == "edit-deposit_type-" ~ item.id %}open{% endif %}>
+    <article>
+        <header><strong>Edit deposit type</strong></header>
+        {% if error_dialog == "edit-deposit_type-" ~ item.id and error %}<p role="alert" class="error">{{ error }}</p>{% endif %}
+        <form method="post" action="/clients/{{ client.id }}/statement-settings/deposit-types/{{ item.id }}">
+            <input type="hidden" name="show_archived" value="{{ '1' if show_archived else '' }}">
+            <label>Name <input name="name" value="{{ item.name }}" required maxlength="120"></label>
+            <footer class="dialog-actions">
+                <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
+                <button type="submit">Save deposit type</button>
+            </footer>
+        </form>
+    </article>
+</dialog>
+{% endfor %}
+
+{% for item in payment_methods %}
+<dialog id="edit-payment_method-{{ item.id }}" {% if error_dialog == "edit-payment_method-" ~ item.id %}open{% endif %}>
+    <article>
+        <header><strong>Edit payment method</strong></header>
+        {% if error_dialog == "edit-payment_method-" ~ item.id and error %}<p role="alert" class="error">{{ error }}</p>{% endif %}
+        <form method="post" action="/clients/{{ client.id }}/statement-settings/payment-methods/{{ item.id }}">
+            <input type="hidden" name="show_archived" value="{{ '1' if show_archived else '' }}">
+            <label>Name <input name="name" value="{{ item.name }}" required maxlength="120"></label>
+            <footer class="dialog-actions">
+                <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
+                <button type="submit">Save payment method</button>
             </footer>
         </form>
     </article>
