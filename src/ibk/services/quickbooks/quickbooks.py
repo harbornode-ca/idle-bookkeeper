@@ -45,7 +45,10 @@ _ENTITY_TABLES = {
 def get_date_format(conn, client_id) -> str:
     get_client(conn, client_id)
     with conn:
-        conn.execute("INSERT OR IGNORE INTO qb_settings (client_id) VALUES (?)", (client_id,))
+        conn.execute(
+            "INSERT OR IGNORE INTO qb_settings (client_id, date_format) VALUES (?, 'YYYY-MM-DD')",
+            (client_id,),
+        )
     row = conn.execute(
         "SELECT date_format FROM qb_settings WHERE client_id = ?", (client_id,)
     ).fetchone()

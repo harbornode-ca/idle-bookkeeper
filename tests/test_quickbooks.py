@@ -481,3 +481,7 @@ def test_date_format_inferred_from_transaction_dates(conn, client_id, tmp_path):
     with pytest.raises(ValidationError, match="Detected QuickBooks date format MM/DD/YYYY"):
         qb.store_import(conn, tmp_path, client_id, "txn2.iif", data)
     assert qb.get_date_format(conn, client_id) == "MM/DD/YYYY"
+
+
+def test_default_date_format_is_iso(conn, client_id):
+    assert qb.get_date_format(conn, client_id) == "YYYY-MM-DD"

@@ -16,7 +16,7 @@
     <form method="post" action="/clients/{{ client.id }}/quickbooks/settings">
         <label>IIF date format
             <select name="date_format">
-                {% for fmt in ["MM/DD/YYYY", "DD/MM/YYYY", "YYYY-MM-DD"] %}
+                {% for fmt in ["YYYY-MM-DD", "MM/DD/YYYY", "DD/MM/YYYY"] %}
                 <option value="{{ fmt }}" {% if fmt == date_format %}selected{% endif %}>{{ fmt }}</option>
                 {% endfor %}
             </select>
