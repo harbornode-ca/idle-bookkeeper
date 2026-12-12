@@ -194,6 +194,10 @@ def render_statement_settings(
     all_payment_methods = lists_service.list_items(
         conn, client_id, "payment_method", include_archived=True
     )
+    qb_view = qb.link_view(
+        conn, request.app.state.config.upload_dir, client_id, "payment_method",
+        [m.id for m in payment_methods],
+    )
     return templates.TemplateResponse(
         request,
         "statement_settings.html",
@@ -225,6 +229,9 @@ def render_statement_settings(
             "return_keyword_form": return_keyword_form or {"keyword": ""},
             "receivable_keyword_form": receivable_keyword_form or {"keyword": ""},
             "hst_add_form": hst_add_form or {"name": "", "rate_percent": ""},
+            "qb_links": qb_view["links"],
+            "qb_options": qb_view["options"],
+            "qb_imported": qb_view["imported"],
         },
         status_code=status,
     )
@@ -744,9 +751,12 @@ def _list_create(request, conn, client_id, kind, name, show_archived):
     return RedirectResponse(_settings_url(client_id, show_archived), status_code=303)
 
 
-def _list_update(request, conn, client_id, kind, item_id, name, show_archived):
+def _list_update(request, conn, client_id, kind, item_id, name, show_archived, qb_name=""):
+    upload_dir = request.app.state.config.upload_dir
     try:
+        qb.check_entity_link(conn, upload_dir, client_id, kind, item_id, qb_name)
         lists_service.update_item(conn, client_id, kind, item_id, name)
+        qb.set_entity_link(conn, upload_dir, client_id, kind, item_id, qb_name)
     except ValidationError as exc:
         return render_statement_settings(
             request, conn, client_id, show_archived=show_archived == "1",
@@ -774,8 +784,8 @@ def create_payment_method_settings(request: Request, client_id: int, name: str =
 
 
 @router.post("/{client_id}/statement-settings/payment-methods/{item_id}")
-def update_payment_method_settings(request: Request, client_id: int, item_id: int, name: str = Form(""), show_archived: str = Form(""), conn: sqlite3.Connection = Depends(get_db)) -> Response:
-    return _list_update(request, conn, client_id, "payment_method", item_id, name, show_archived)
+def update_payment_method_settings(request: Request, client_id: int, item_id: int, name: str = Form(""), qb_name: str = Form(""), show_archived: str = Form(""), conn: sqlite3.Connection = Depends(get_db)) -> Response:
+    return _list_update(request, conn, client_id, "payment_method", item_id, name, show_archived, qb_name)
 
 
 @router.post("/{client_id}/statement-settings/payment-methods/{item_id}/archive")

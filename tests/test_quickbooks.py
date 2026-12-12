@@ -417,4 +417,6 @@ def test_excluded_transactions_are_not_exported_to_quickbooks(conn, client_id, t
 
     with pytest.raises(ValidationError, match="no transactions to export"):
         qb.create_qb_export(conn, tmp_path, client_id, statement_id)
-    assert qb.missing_qb_links(conn, client_id, statement_id) == {"missing": [], "unassigned": []}
+    assert qb.missing_qb_links(conn, client_id, statement_id) == {
+        "missing": [], "unassigned": [], "payment_method_missing": False,
+    }

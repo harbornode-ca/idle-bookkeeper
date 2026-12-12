@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_qb.html" import qb_link_cell, qb_link_field %}
 
 {% block title %}Statement settings - {{ client.name }}{% endblock %}
 
@@ -100,19 +101,20 @@
     </form>
 </article>
 
-<article>
+<article id="payment-methods">
     <h2>Payment methods</h2>
-    <p><small>Methods for receivable (customer payment) transactions. Keywords identify a method automatically on Rematch. Archiving hides a method from dropdowns but keeps existing assignments.</small></p>
+    <p><small>Methods for receivable (customer payment) transactions. Keywords identify a method automatically on Rematch. Archiving hides a method from dropdowns but keeps existing assignments. Map each method to a QuickBooks payment method for the IIF export; CSV export does not need the mapping.</small></p>
     <div class="add-account">
         <button type="button" data-open-dialog="add-payment-methods">Add payment method</button>
     </div>
     {% if payment_methods %}
     <table>
-        <thead><tr><th>Name</th><th>Keywords</th><th>Status</th><th class="actions"></th></tr></thead>
+        <thead><tr><th>Name</th><th>QuickBooks payment method</th><th>Keywords</th><th>Status</th><th class="actions"></th></tr></thead>
         <tbody>
             {% for item in payment_methods %}
             <tr>
                 <td>{{ item.name }}</td>
+                <td>{{ qb_link_cell(item.id, qb_links) }}</td>
                 <td>
                     {% for kw in payment_method_keywords[item.id] %}
                     {{ kw.keyword }}
@@ -254,6 +256,7 @@
         <form method="post" action="/clients/{{ client.id }}/statement-settings/payment-methods/{{ item.id }}">
             <input type="hidden" name="show_archived" value="{{ '1' if show_archived else '' }}">
             <label>Name <input name="name" value="{{ item.name }}" required maxlength="120"></label>
+            {{ qb_link_field("payment method", item.id, qb_links, qb_options, qb_imported) }}
             <footer class="dialog-actions">
                 <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
                 <button type="submit">Save payment method</button>

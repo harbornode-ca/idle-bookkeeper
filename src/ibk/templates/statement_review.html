@@ -203,7 +203,11 @@
         <li>{{ item }}</li>
         {% endfor %}
     </ul>
+    {% if qb_missing.payment_method_missing %}
+    <p><small><a href="/clients/{{ client.id }}/statement-settings#payment-methods">Open Statement settings to map payment methods</a></small></p>
+    {% else %}
     <p><small><a href="/clients/{{ client.id }}/quickbooks">Open the QuickBooks page to set links</a></small></p>
+    {% endif %}
     {% endif %}
     {% if qb_missing.unassigned %}
     <p class="error">Not matched yet:</p>

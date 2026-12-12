@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -205,3 +207,71 @@ def test_payment_method_keyword_via_settings(http):
     )
     assert response.status_code == 303
     assert "INTERAC" in http.get("/clients/1/statement-settings").text
+
+
+QB_FIXTURE_PATH = Path(__file__).parent / "fixtures" / "qb_lists.iif"
+
+
+def _payment_method_id(tmp_path, name):
+    from ibk.services import transaction_lists as lists_service
+
+    conn2 = connect(tmp_path / "db" / "ibk.db")
+    try:
+        return next(
+            item.id
+            for item in lists_service.list_items(conn2, 1, "payment_method", include_archived=True)
+            if item.name == name
+        )
+    finally:
+        conn2.close()
+
+
+def test_payment_methods_show_quickbooks_mapping_flag(http):
+    text = http.get("/clients/1/statement-settings").text
+
+    assert "<th>QuickBooks payment method</th>" in text
+    assert '<span class="qb-unlinked">Not linked</span>' in text
+
+
+def test_payment_method_edit_maps_to_imported_quickbooks_method(http, tmp_path):
+    http.post(
+        "/clients/1/quickbooks/import",
+        files={"file": ("qb_lists.iif", QB_FIXTURE_PATH.read_bytes(), "application/octet-stream")},
+        follow_redirects=False,
+    )
+    method_id = _payment_method_id(tmp_path, "Direct Deposit")
+    assert 'value="Interac Debit"' in http.get("/clients/1/statement-settings").text
+
+    response = http.post(
+        f"/clients/1/statement-settings/payment-methods/{method_id}",
+        data={"name": "Direct Deposit", "qb_name": "Interac Debit"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert "<td>Interac Debit</td>" in http.get("/clients/1/statement-settings").text
+
+    http.post(
+        f"/clients/1/statement-settings/payment-methods/{method_id}",
+        data={"name": "Direct Deposit", "qb_name": ""},
+        follow_redirects=False,
+    )
+    assert "<td>Interac Debit</td>" not in http.get("/clients/1/statement-settings").text
+
+
+def test_payment_method_edit_rejects_unimported_quickbooks_name(http, tmp_path):
+    http.post(
+        "/clients/1/quickbooks/import",
+        files={"file": ("qb_lists.iif", QB_FIXTURE_PATH.read_bytes(), "application/octet-stream")},
+        follow_redirects=False,
+    )
+    method_id = _payment_method_id(tmp_path, "Direct Deposit")
+
+    response = http.post(
+        f"/clients/1/statement-settings/payment-methods/{method_id}",
+        data={"name": "Renamed", "qb_name": "Made Up Method"},
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 400
+    assert "imported lists" in response.text
+    assert f'<dialog id="edit-payment_method-{method_id}" open>' in response.text

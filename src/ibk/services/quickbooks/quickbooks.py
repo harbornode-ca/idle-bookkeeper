@@ -148,6 +148,8 @@ def _imported_rows(doc, kind):
         return doc.sections.get("VEND", [])
     if kind == "customer":
         return doc.sections.get("CUST", [])
+    if kind == "payment_method":
+        return doc.sections.get("PAYMETH", [])
     types = ("EXP", "COGS") if kind == "expense_account" else ("BANK", "CCARD")
     return [r for r in doc.sections.get("ACCNT", []) if r.get("ACCNTTYPE") in types]
 
@@ -328,7 +330,11 @@ def missing_qb_links(conn, client_id, statement_id) -> dict:
         if n:
             noun = "transaction" if n == 1 else "transactions"
             unassigned.append(f"{n} {noun} with no {label} matched")
-    return {"missing": missing, "unassigned": unassigned}
+    return {
+        "missing": missing,
+        "unassigned": unassigned,
+        "payment_method_missing": any(m.startswith("Payment method:") for m in missing),
+    }
 
 
 def store_import(conn, upload_dir: Path, client_id: int, filename: str, data: bytes) -> int:
