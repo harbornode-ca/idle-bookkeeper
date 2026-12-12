@@ -58,7 +58,7 @@
     {% if preview.warnings %}
     <p><small class="error">{% for warning in preview.warnings %}{{ warning }}<br>{% endfor %}</small></p>
     {% endif %}
-    <form method="post" action="/clients/{{ client.id }}/quickbooks/imports/{{ preview.batch_id }}/apply">
+    <form method="post" id="qb-preview-form" action="/clients/{{ client.id }}/quickbooks/imports/{{ preview.batch_id }}/apply">
         <h3>Special accounts</h3>
         <div class="grid">
             {% for role, label in [("accounts_receivable", "Accounts Receivable"), ("undeposited_funds", "Undeposited Funds"), ("gst_hst_payable", "GST/HST Payable"), ("pst_payable", "PST Payable")] %}
@@ -192,7 +192,7 @@
         </table>
 
         <p><small>Sales tax codes found: {% for code in preview.tax_codes %}{{ code.CODE }} {% endfor %}| Classes found: {{ preview.classes|join(", ") or "none" }}</small></p>
-        <button type="submit">Apply import</button>
+        <p><small>Use Apply Import in the bar pinned at the bottom of the window.</small></p>
     </form>
 </article>
 {% endif %}
@@ -200,15 +200,7 @@
 <article>
     <h2>Export transactions to QuickBooks (.IIF)</h2>
     <p><small>Generates a balanced IIF file for File &gt; Utilities &gt; Import in QuickBooks Desktop. Every account, vendor, customer, payment method, and tax item used must be linked below first. Importing the same file twice duplicates transactions in QuickBooks — IBK tracks what has been exported.</small></p>
-    <form method="post" action="/clients/{{ client.id }}/quickbooks/exports/0" id="qb-export-form">
-        <label>Statement
-            <select name="statement_id" id="qb-export-statement" required>
-                <option value="">Choose a statement</option>
-                {% for s in statements %}<option value="{{ s.id }}">{{ s.original_filename }}</option>{% endfor %}
-            </select>
-        </label>
-        <button type="submit">Export IIF</button>
-    </form>
+    <p><small>Choose a statement in the bar pinned at the bottom of the window, then Export IIF.</small></p>
     {% if exports %}
     <h3>Export history</h3>
     <table>
@@ -287,6 +279,19 @@
     <p>No QuickBooks links yet. Import a lists file above or add a link manually.</p>
     {% endif %}
 </article>
+
+<div class="sticky-actions qb-actions">
+    <form method="post" action="/clients/{{ client.id }}/quickbooks/exports/0" id="qb-export-form" class="qb-export-form">
+        <label class="qb-statement-label">Statement
+            <select name="statement_id" id="qb-export-statement" required>
+                <option value="">Choose a statement</option>
+                {% for s in statements %}<option value="{{ s.id }}">{{ s.original_filename }}</option>{% endfor %}
+            </select>
+        </label>
+        <button type="submit">Export IIF</button>
+    </form>
+    <button type="submit" form="qb-preview-form" {% if not preview %}disabled{% endif %}>Apply Import</button>
+</div>
 {% endblock %}
 
 {% block scripts %}

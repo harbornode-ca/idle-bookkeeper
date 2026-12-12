@@ -200,6 +200,9 @@ def test_quickbooks_page_and_import_flow(http, tmp_path):
     page = http.get("/clients/1/quickbooks")
     assert page.status_code == 200
     assert "QuickBooks links" in page.text
+    # Bar is present with Apply Import disabled while no preview is open.
+    assert 'class="sticky-actions qb-actions"' in page.text
+    assert "disabled>Apply Import</button>" in page.text
 
     uploaded = http.post(
         "/clients/1/quickbooks/import",
@@ -210,6 +213,15 @@ def test_quickbooks_page_and_import_flow(http, tmp_path):
     preview = http.get("/clients/1/quickbooks?preview=1")
     assert "Office Supplies New" in preview.text
     assert "GST On Purchase 5%" in preview.text
+    # Pinned bar: export form on the left, Apply Import (preview form) on the right.
+    assert 'class="sticky-actions qb-actions"' in preview.text
+    assert 'id="qb-export-form"' in preview.text
+    assert 'id="qb-export-statement" required' in preview.text
+    assert 'form="qb-preview-form"' in preview.text
+    assert ">Apply Import</button>" in preview.text
+    assert "disabled>Apply Import" not in preview.text
+    # The mid-page export selector was replaced by the bar.
+    assert preview.text.count('id="qb-export-statement"') == 1
 
     applied = http.post(
         "/clients/1/quickbooks/imports/1/apply",
