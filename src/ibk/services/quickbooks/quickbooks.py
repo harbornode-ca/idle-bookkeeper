@@ -88,6 +88,46 @@ def find_special(conn, client_id, role):
     return find_link(conn, client_id, "special", None, role)
 
 
+def _upsert_link_row(conn, client_id, entity_kind, entity_id, qb_name, qb_refnum="", qb_type="", qb_number="", role=""):
+    """Insert/update a link honouring both unique indexes (entity key and
+    QB-name key). Raises ValidationError on a QB-name conflict with a
+    different record instead of leaking an IntegrityError. Caller owns the
+    transaction (no commit here)."""
+    entity_key = entity_id if entity_id is not None else -1
+    by_entity = conn.execute(
+        "SELECT id FROM qb_links WHERE client_id = ? AND entity_kind = ? "
+        "AND COALESCE(entity_id, -1) = ? AND role = ?",
+        (client_id, entity_kind, entity_key, role),
+    ).fetchone()
+    by_name = conn.execute(
+        "SELECT id, entity_id FROM qb_links WHERE client_id = ? AND entity_kind = ? "
+        "AND qb_name = ? COLLATE NOCASE AND role = ?",
+        (client_id, entity_kind, qb_name, role),
+    ).fetchone()
+    if by_entity is not None and by_name is not None and by_entity["id"] != by_name["id"]:
+        raise ValidationError(f"'{qb_name}' is already linked to a different record.")
+    if (
+        by_name is not None
+        and by_entity is None
+        and by_name["entity_id"] is not None
+        and by_name["entity_id"] != entity_id
+    ):
+        raise ValidationError(f"'{qb_name}' is already linked to a different record.")
+    target = by_name or by_entity
+    if target is not None:
+        conn.execute(
+            "UPDATE qb_links SET entity_id = ?, qb_name = ?, qb_refnum = ?, qb_type = ?, "
+            "qb_number = ?, updated_at = datetime('now') WHERE id = ?",
+            (entity_id, qb_name, qb_refnum, qb_type, qb_number, target["id"]),
+        )
+    else:
+        conn.execute(
+            "INSERT INTO qb_links (client_id, entity_kind, entity_id, qb_name, qb_refnum, qb_type, qb_number, role) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (client_id, entity_kind, entity_id, qb_name, qb_refnum, qb_type, qb_number, role),
+        )
+
+
 def upsert_link(conn, client_id, entity_kind, entity_id, qb_name, qb_refnum="", qb_type="", qb_number="", role=""):
     get_client(conn, client_id)
     if entity_kind not in LINK_KINDS:
@@ -102,21 +142,10 @@ def upsert_link(conn, client_id, entity_kind, entity_id, qb_name, qb_refnum="", 
         ).fetchone()
         if row is None:
             raise NotFoundError("Linked record not found.")
-    conflict = conn.execute(
-        "SELECT id, entity_id FROM qb_links WHERE client_id = ? AND entity_kind = ? "
-        "AND qb_name = ? COLLATE NOCASE AND role = ? AND COALESCE(entity_id, -1) != ?",
-        (client_id, entity_kind, qb_name, role, entity_id if entity_id is not None else -1),
-    ).fetchone()
-    if conflict is not None:
-        raise ValidationError(f"'{qb_name}' is already linked to a different record.")
     with conn:
-        conn.execute(
-            "INSERT INTO qb_links (client_id, entity_kind, entity_id, qb_name, qb_refnum, qb_type, qb_number, role) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
-            "ON CONFLICT (client_id, entity_kind, COALESCE(entity_id, -1), role) "
-            "DO UPDATE SET qb_name = excluded.qb_name, qb_refnum = excluded.qb_refnum, "
-            "qb_type = excluded.qb_type, qb_number = excluded.qb_number, updated_at = datetime('now')",
-            (client_id, entity_kind, entity_id, qb_name, qb_refnum, qb_type, qb_number, role),
+        _upsert_link_row(
+            conn, client_id, entity_kind, entity_id, qb_name,
+            qb_refnum, qb_type, qb_number, role,
         )
 
 
@@ -294,6 +323,13 @@ def _find_by_name(conn, table, client_id, name):
 
 
 def apply_import(conn, upload_dir: Path, client_id: int, import_id: int, selections: dict, specials: dict) -> sqlite3.Row:
+    try:
+        return _apply_import_inner(conn, upload_dir, client_id, import_id, selections, specials)
+    except sqlite3.IntegrityError as exc:
+        raise ValidationError(f"QuickBooks link conflict: {exc}") from exc
+
+
+def _apply_import_inner(conn, upload_dir: Path, client_id: int, import_id: int, selections: dict, specials: dict) -> sqlite3.Row:
     batch = get_import(conn, client_id, import_id)
     if batch["status"] == "applied":
         raise ValidationError("This import has already been applied.")
@@ -330,14 +366,9 @@ def apply_import(conn, upload_dir: Path, client_id: int, import_id: int, selecti
             else:
                 skipped += 1
                 continue
-            # Inline upsert (avoid nested transaction issues with service helper)
-            conn.execute(
-                "INSERT INTO qb_links (client_id, entity_kind, entity_id, qb_name, qb_refnum, qb_type, qb_number) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?) "
-                "ON CONFLICT (client_id, entity_kind, COALESCE(entity_id, -1), role) "
-                "DO UPDATE SET qb_name = excluded.qb_name, qb_refnum = excluded.qb_refnum, "
-                "qb_type = excluded.qb_type, qb_number = excluded.qb_number, updated_at = datetime('now')",
-                (client_id, kind, entity_id, r.get("NAME", ""), r.get("REFNUM", ""), r.get("ACCNTTYPE", ""), r.get("ACCNUM", "")),
+            _upsert_link_row(
+                conn, client_id, kind, entity_id, r.get("NAME", ""),
+                r.get("REFNUM", ""), r.get("ACCNTTYPE", ""), r.get("ACCNUM", ""),
             )
             linked += 1
 
@@ -358,11 +389,8 @@ def apply_import(conn, upload_dir: Path, client_id: int, import_id: int, selecti
                     created += 1
             else:
                 entity_id = int(value.split(":", 1)[1])
-            conn.execute(
-                "INSERT INTO qb_links (client_id, entity_kind, entity_id, qb_name, qb_refnum) VALUES (?, 'customer', ?, ?, ?) "
-                "ON CONFLICT (client_id, entity_kind, COALESCE(entity_id, -1), role) "
-                "DO UPDATE SET qb_name = excluded.qb_name, qb_refnum = excluded.qb_refnum, updated_at = datetime('now')",
-                (client_id, entity_id, r.get("NAME", ""), r.get("REFNUM", "")),
+            _upsert_link_row(
+                conn, client_id, "customer", entity_id, r.get("NAME", ""), r.get("REFNUM", "")
             )
             if r.get("HIDDEN") == "Y":
                 conn.execute("UPDATE customers SET archived = 1 WHERE id = ?", (entity_id,))
@@ -385,11 +413,8 @@ def apply_import(conn, upload_dir: Path, client_id: int, import_id: int, selecti
                     created += 1
             else:
                 entity_id = int(value.split(":", 1)[1])
-            conn.execute(
-                "INSERT INTO qb_links (client_id, entity_kind, entity_id, qb_name, qb_refnum) VALUES (?, 'vendor', ?, ?, ?) "
-                "ON CONFLICT (client_id, entity_kind, COALESCE(entity_id, -1), role) "
-                "DO UPDATE SET qb_name = excluded.qb_name, qb_refnum = excluded.qb_refnum, updated_at = datetime('now')",
-                (client_id, entity_id, r.get("NAME", ""), r.get("REFNUM", "")),
+            _upsert_link_row(
+                conn, client_id, "vendor", entity_id, r.get("NAME", ""), r.get("REFNUM", "")
             )
             printas = (r.get("PRINTAS") or "").strip()
             if printas and printas.lower() != r["NAME"].strip().lower():
@@ -415,11 +440,8 @@ def apply_import(conn, upload_dir: Path, client_id: int, import_id: int, selecti
                     created += 1
             else:
                 entity_id = int(value.split(":", 1)[1])
-            conn.execute(
-                "INSERT INTO qb_links (client_id, entity_kind, entity_id, qb_name, qb_refnum) VALUES (?, 'payment_method', ?, ?, ?) "
-                "ON CONFLICT (client_id, entity_kind, COALESCE(entity_id, -1), role) "
-                "DO UPDATE SET qb_name = excluded.qb_name, qb_refnum = excluded.qb_refnum, updated_at = datetime('now')",
-                (client_id, entity_id, r.get("NAME", ""), r.get("REFNUM", "")),
+            _upsert_link_row(
+                conn, client_id, "payment_method", entity_id, r.get("NAME", ""), r.get("REFNUM", "")
             )
             if r.get("HIDDEN") == "Y":
                 conn.execute("UPDATE payment_methods SET archived = 1 WHERE id = ?", (entity_id,))
@@ -433,25 +455,18 @@ def apply_import(conn, upload_dir: Path, client_id: int, import_id: int, selecti
                 skipped += 1
                 continue
             tax_id = int(value.split(":", 1)[1])
-            conn.execute(
-                "INSERT INTO qb_links (client_id, entity_kind, entity_id, qb_name, qb_refnum, qb_type, qb_number, role) "
-                "VALUES (?, 'tax_item', ?, ?, ?, 'COMPTAX', ?, ?) "
-                "ON CONFLICT (client_id, entity_kind, COALESCE(entity_id, -1), role) "
-                "DO UPDATE SET qb_name = excluded.qb_name, qb_refnum = excluded.qb_refnum, "
-                "qb_number = excluded.qb_number, updated_at = datetime('now')",
-                (client_id, tax_id, r.get("NAME", ""), r.get("REFNUM", ""), r.get("PRICE", ""), role),
+            _upsert_link_row(
+                conn, client_id, "tax_item", tax_id, r.get("NAME", ""),
+                r.get("REFNUM", ""), "COMPTAX", r.get("PRICE", ""), role,
             )
             linked += 1
 
         for code_row in doc.sections.get("SALESTAXCODE", []):
             code = (code_row.get("CODE") or "").strip()
             if code:
-                conn.execute(
-                    "INSERT INTO qb_links (client_id, entity_kind, entity_id, qb_name, qb_refnum, role) "
-                    "VALUES (?, 'tax_code', NULL, ?, ?, ?) "
-                    "ON CONFLICT (client_id, entity_kind, COALESCE(entity_id, -1), role) "
-                    "DO UPDATE SET qb_name = excluded.qb_name, updated_at = datetime('now')",
-                    (client_id, code, code_row.get("REFNUM", ""), f"code_{code}"),
+                _upsert_link_row(
+                    conn, client_id, "tax_code", None, code,
+                    code_row.get("REFNUM", ""), "", "", f"code_{code}",
                 )
 
         for r in doc.sections.get("CLASS", []):
@@ -465,13 +480,8 @@ def apply_import(conn, upload_dir: Path, client_id: int, import_id: int, selecti
 
         for role, qb_name in specials.items():
             if role in SPECIAL_ROLES and qb_name:
-                kind = "vendor" if role == "tax_vendor" else "special"
-                conn.execute(
-                    "INSERT INTO qb_links (client_id, entity_kind, entity_id, qb_name, role) "
-                    "VALUES (?, ?, NULL, ?, ?) "
-                    "ON CONFLICT (client_id, entity_kind, COALESCE(entity_id, -1), role) "
-                    "DO UPDATE SET qb_name = excluded.qb_name, updated_at = datetime('now')",
-                    (client_id, kind, qb_name.strip(), role if kind == "special" else ""),
+                _upsert_link_row(
+                    conn, client_id, "special", None, qb_name.strip(), "", "", "", role
                 )
 
         conn.execute(
@@ -489,7 +499,17 @@ def _link_name(conn, client_id, kind, entity_id, role=""):
 
 def _special_name(conn, client_id, role):
     row = find_special(conn, client_id, role)
-    return row["qb_name"] if row else None
+    if row:
+        return row["qb_name"]
+    if role == "tax_vendor":
+        # Fallback for manually created vendor links carrying the role.
+        row = conn.execute(
+            "SELECT qb_name FROM qb_links WHERE client_id = ? AND entity_kind = 'vendor' "
+            "AND role = 'tax_vendor' ORDER BY id LIMIT 1",
+            (client_id,),
+        ).fetchone()
+        return row["qb_name"] if row else None
+    return None
 
 
 def generate_blocks(conn, client_id, statement_id):

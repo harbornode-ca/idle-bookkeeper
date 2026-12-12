@@ -6,6 +6,7 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from starlette.requests import ClientDisconnect
 from starlette.responses import Response
 
 from ibk.deps import get_db
@@ -259,7 +260,11 @@ async def save_review_batch(
 ) -> Response:
     from ibk.services import matching as matching_service
 
-    form = await request.form()
+    try:
+        form = await request.form()
+    except ClientDisconnect:
+        logger.warning("Client disconnected during review save for statement %s", statement_id)
+        return Response(status_code=499)
     view = str(form.get("view") or "all")
     try:
         for key in list(form.keys()):

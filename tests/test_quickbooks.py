@@ -230,3 +230,48 @@ def test_quickbooks_page_and_import_flow(http, tmp_path):
     )
     assert applied.status_code == 303
     assert "Office Supplies New" in http.get("/clients/1/quickbooks").text
+
+
+def test_apply_import_tax_vendor_also_created_as_vendor(conn, client_id, tmp_path):
+    data = (
+        "!VEND\tNAME\tREFNUM\tPRINTAS\tHIDDEN\tDELCOUNT\n"
+        "VEND\tReceiver General\t1\tReceiver General\tN\t0\n"
+    ).encode("cp1252")
+    batch_id = qb.store_import(conn, tmp_path, client_id, "vendors.iif", data)
+
+    batch = qb.apply_import(
+        conn, tmp_path, client_id, batch_id,
+        {"vend_0": "create"},
+        {"tax_vendor": "Receiver General"},
+    )
+
+    assert batch["status"] == "applied"
+    assert qb.find_special(conn, client_id, "tax_vendor")["qb_name"] == "Receiver General"
+    vendor = vendors_service.list_vendors(conn, client_id)[0]
+    assert qb.find_link(conn, client_id, "vendor", vendor.id)["qb_name"] == "Receiver General"
+
+
+def test_apply_import_duplicate_qb_name_conflict_is_validation_error(conn, client_id, tmp_path):
+    first = vendors_service.create_vendor(conn, client_id, "First Vendor")
+    second = vendors_service.create_vendor(conn, client_id, "Second Vendor")
+    data = (
+        "!VEND\tNAME\tREFNUM\tPRINTAS\tHIDDEN\tDELCOUNT\n"
+        "VEND\tSame Name\t1\tSame Name\tN\t0\n"
+        "VEND\tSame Name\t2\tSame Name\tN\t0\n"
+    ).encode("cp1252")
+    batch_id = qb.store_import(conn, tmp_path, client_id, "dup.iif", data)
+
+    with pytest.raises(ValidationError, match="already linked"):
+        qb.apply_import(
+            conn, tmp_path, client_id, batch_id,
+            {"vend_0": f"vendor:{first}", "vend_1": f"vendor:{second}"},
+            {},
+        )
+    assert qb.get_import(conn, client_id, batch_id)["status"] == "pending"
+
+
+def test_special_name_fallback_for_manually_linked_tax_vendor(conn, client_id):
+    vendor = vendors_service.create_vendor(conn, client_id, "Receiver General")
+    qb.upsert_link(conn, client_id, "vendor", vendor, "Receiver General", role="tax_vendor")
+
+    assert qb._special_name(conn, client_id, "tax_vendor") == "Receiver General"
