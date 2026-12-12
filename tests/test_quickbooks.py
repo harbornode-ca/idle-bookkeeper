@@ -253,7 +253,7 @@ def test_apply_import_tax_vendor_also_created_as_vendor(conn, client_id, tmp_pat
     assert qb.find_link(conn, client_id, "vendor", vendor.id)["qb_name"] == "Receiver General"
 
 
-def test_apply_import_duplicate_qb_name_conflict_is_validation_error(conn, client_id, tmp_path):
+def test_apply_import_allows_sharing_a_qb_name(conn, client_id, tmp_path):
     first = vendors_service.create_vendor(conn, client_id, "First Vendor")
     second = vendors_service.create_vendor(conn, client_id, "Second Vendor")
     data = (
@@ -263,13 +263,14 @@ def test_apply_import_duplicate_qb_name_conflict_is_validation_error(conn, clien
     ).encode("cp1252")
     batch_id = qb.store_import(conn, tmp_path, client_id, "dup.iif", data)
 
-    with pytest.raises(ValidationError, match="already linked"):
-        qb.apply_import(
-            conn, tmp_path, client_id, batch_id,
-            {"vend_0": f"vendor:{first}", "vend_1": f"vendor:{second}"},
-            {},
-        )
-    assert qb.get_import(conn, client_id, batch_id)["status"] == "pending"
+    batch = qb.apply_import(
+        conn, tmp_path, client_id, batch_id,
+        {"vend_0": f"vendor:{first}", "vend_1": f"vendor:{second}"},
+        {},
+    )
+    assert batch["status"] == "applied"
+    assert qb.find_link(conn, client_id, "vendor", first)["qb_name"] == "Same Name"
+    assert qb.find_link(conn, client_id, "vendor", second)["qb_name"] == "Same Name"
 
 
 def test_apply_import_creates_bank_account(conn, client_id, tmp_path):
@@ -333,10 +334,16 @@ def test_expense_account_link_set_change_and_clear(conn, client_id, tmp_path):
     link = qb.find_link(conn, client_id, "expense_account", first)
     assert (link["qb_refnum"], link["qb_type"], link["qb_number"]) == ("36", "EXP", "6790")
 
-    with pytest.raises(ValidationError, match="already linked"):
-        qb.set_entity_link(conn, tmp_path, client_id, "expense_account", second, "office supplies new")
+    qb.set_entity_link(conn, tmp_path, client_id, "expense_account", second, "office supplies new")
+    assert qb.entity_links(conn, client_id, "expense_account") == {
+        first: "Office Supplies New",
+        second: "Office Supplies New",
+    }
 
     qb.set_entity_link(conn, tmp_path, client_id, "expense_account", first, "")
+    assert qb.entity_links(conn, client_id, "expense_account") == {second: "Office Supplies New"}
+
+    qb.set_entity_link(conn, tmp_path, client_id, "expense_account", second, "")
     assert qb.entity_links(conn, client_id, "expense_account") == {}
 
 

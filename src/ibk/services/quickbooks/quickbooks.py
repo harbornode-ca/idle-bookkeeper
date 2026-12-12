@@ -89,31 +89,16 @@ def find_special(conn, client_id, role):
 
 
 def _upsert_link_row(conn, client_id, entity_kind, entity_id, qb_name, qb_refnum="", qb_type="", qb_number="", role=""):
-    """Insert/update a link honouring both unique indexes (entity key and
-    QB-name key). Raises ValidationError on a QB-name conflict with a
-    different record instead of leaking an IntegrityError. Caller owns the
-    transaction (no commit here)."""
+    """Insert/update the link for one IBK record. Several IBK records may
+    share a QuickBooks name, so matching is by the entity key only and a
+    link row is never moved between records. Caller owns the transaction
+    (no commit here)."""
     entity_key = entity_id if entity_id is not None else -1
-    by_entity = conn.execute(
+    target = conn.execute(
         "SELECT id FROM qb_links WHERE client_id = ? AND entity_kind = ? "
         "AND COALESCE(entity_id, -1) = ? AND role = ?",
         (client_id, entity_kind, entity_key, role),
     ).fetchone()
-    by_name = conn.execute(
-        "SELECT id, entity_id FROM qb_links WHERE client_id = ? AND entity_kind = ? "
-        "AND qb_name = ? COLLATE NOCASE AND role = ?",
-        (client_id, entity_kind, qb_name, role),
-    ).fetchone()
-    if by_entity is not None and by_name is not None and by_entity["id"] != by_name["id"]:
-        raise ValidationError(f"'{qb_name}' is already linked to a different record.")
-    if (
-        by_name is not None
-        and by_entity is None
-        and by_name["entity_id"] is not None
-        and by_name["entity_id"] != entity_id
-    ):
-        raise ValidationError(f"'{qb_name}' is already linked to a different record.")
-    target = by_name or by_entity
     if target is not None:
         conn.execute(
             "UPDATE qb_links SET entity_id = ?, qb_name = ?, qb_refnum = ?, qb_type = ?, "
@@ -213,6 +198,16 @@ def entity_links(conn, client_id, kind: str) -> dict[int, str]:
 def link_view(conn, upload_dir: Path, client_id, kind: str, entity_ids) -> dict:
     names = [e["name"] for e in imported_entities(conn, upload_dir, client_id, kind)]
     links = entity_links(conn, client_id, kind)
+    table = ENTITY_LINK_KINDS[kind][0]
+    used_by: dict[str, list[tuple]] = {}
+    for row in conn.execute(
+        f"SELECT q.entity_id AS entity_id, q.qb_name AS qb_name, e.name AS entity_name "
+        f"FROM qb_links q JOIN {table} e ON e.id = q.entity_id AND e.client_id = ? "
+        "WHERE q.client_id = ? AND q.entity_kind = ? AND q.role = '' AND q.entity_id IS NOT NULL "
+        "ORDER BY e.name COLLATE NOCASE",
+        (client_id, client_id, kind),
+    ).fetchall():
+        used_by.setdefault(row["qb_name"].lower(), []).append((row["entity_id"], row["entity_name"]))
     lowered = {n.lower() for n in names}
     options = {}
     for entity_id in entity_ids:
@@ -220,7 +215,12 @@ def link_view(conn, upload_dir: Path, client_id, kind: str, entity_ids) -> dict:
         choices = list(names)
         if current and current.lower() not in lowered:
             choices.append(current)
-        options[entity_id] = sorted(choices, key=str.lower)
+
+        def option(name):
+            others = [n for eid, n in used_by.get(name.lower(), []) if eid != entity_id]
+            return {"name": name, "used_by": ", ".join(others)}
+
+        options[entity_id] = [option(n) for n in sorted(choices, key=str.lower)]
     return {"links": links, "options": options, "imported": bool(names)}
 
 
@@ -235,13 +235,6 @@ def check_entity_link(conn, upload_dir: Path, client_id, kind: str, entity_id, q
     imported = {e["name"].lower() for e in imported_entities(conn, upload_dir, client_id, kind)}
     if qb_name.lower() not in imported:
         raise ValidationError(f"Choose a QuickBooks {label} from the imported lists.")
-    taken = conn.execute(
-        "SELECT entity_id FROM qb_links WHERE client_id = ? AND entity_kind = ? "
-        "AND role = '' AND qb_name = ? COLLATE NOCASE",
-        (client_id, kind, qb_name),
-    ).fetchone()
-    if taken is not None and taken["entity_id"] != entity_id:
-        raise ValidationError(f"'{qb_name}' is already linked to a different {label}.")
 
 
 def set_entity_link(conn, upload_dir: Path, client_id, kind: str, entity_id, qb_name) -> None:

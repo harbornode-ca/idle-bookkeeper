@@ -291,3 +291,26 @@ def test_vendor_edit_rejects_quickbooks_name_not_imported(client):
 
     assert response.status_code == 400
     assert "imported lists" in response.text
+
+
+def test_quickbooks_dropdown_notes_names_shared_with_other_records(client):
+    create_client(client)
+    client.post("/clients/1/accounts", data={"name": "TD Chequing", "account_type": "Bank", "currency": "CAD", "last4": "1234"})
+    client.post("/clients/1/accounts", data={"name": "Visa", "account_type": "Credit", "currency": "CAD", "last4": "5555"})
+    import_qb_lists(client)
+
+    client.post(
+        "/clients/1/accounts/1",
+        data={"name": "TD Chequing", "account_type": "Bank", "currency": "CAD", "last4": "1234", "qb_name": "Chequing"},
+        follow_redirects=False,
+    )
+    # The other account's dropdown flags the shared name, and sharing is allowed.
+    assert "Chequing (also used by TD Chequing)" in client.get("/clients/1/accounts").text
+
+    response = client.post(
+        "/clients/1/accounts/2",
+        data={"name": "Visa", "account_type": "Credit", "currency": "CAD", "last4": "5555", "qb_name": "Chequing"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert client.get("/clients/1/accounts").text.count("<strong>QuickBooks:</strong> Chequing") == 2

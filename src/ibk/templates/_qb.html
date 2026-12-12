@@ -6,8 +6,8 @@
 <label>QuickBooks {{ label }}
     <select name="qb_name">
         <option value="">None</option>
-        {% for qb_name in qb_options[entity_id] %}
-        <option value="{{ qb_name }}" {% if qb_name == qb_links.get(entity_id) %}selected{% endif %}>{{ qb_name }}</option>
+        {% for option in qb_options[entity_id] %}
+        <option value="{{ option.name }}" {% if option.name == qb_links.get(entity_id) %}selected{% endif %}>{{ option.name }}{% if option.used_by %} (also used by {{ option.used_by }}){% endif %}</option>
         {% endfor %}
     </select>
 </label>
