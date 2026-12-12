@@ -163,12 +163,13 @@
     </div>
     {% if hst_gst_taxes %}
     <table>
-        <thead><tr><th>Name</th><th>Rate</th><th>Status</th><th class="actions"></th></tr></thead>
+        <thead><tr><th>Name</th><th>Rate</th><th>QuickBooks purchase item</th><th>Status</th><th class="actions"></th></tr></thead>
         <tbody>
             {% for tax in hst_gst_taxes %}
             <tr>
                 <td>{{ tax.name }}</td>
                 <td>{{ tax.rate_percent }}%</td>
+                <td>{% if tax_qb_links.get(tax.id) %}{{ tax_qb_links[tax.id] }}{% else %}<span class="qb-unlinked">Not linked</span>{% endif %}</td>
                 <td>{% if tax.archived %}Archived{% else %}Active{% endif %}</td>
                 <td class="actions">
                     <form method="post" action="/clients/{{ client.id }}/statement-settings/taxes/{{ tax.id }}/{{ 'restore' if tax.archived else 'archive' }}">
@@ -224,6 +225,20 @@
             <label>Rate percent
                 <input name="rate_percent" value="{{ tax.rate_percent }}" required inputmode="decimal">
             </label>
+            <label>QuickBooks purchase tax item
+                <select name="qb_purchase_item">
+                    <option value="">None</option>
+                    {% for item_name in tax_qb_options[tax.id] %}
+                    <option value="{{ item_name }}" {% if item_name == tax_qb_links.get(tax.id) %}selected{% endif %}>{{ item_name }}</option>
+                    {% endfor %}
+                    {% if tax_qb_links.get(tax.id) and tax_qb_links[tax.id] not in tax_qb_options[tax.id] %}
+                    <option value="{{ tax_qb_links[tax.id] }}" selected>{{ tax_qb_links[tax.id] }}</option>
+                    {% endif %}
+                </select>
+            </label>
+            {% if not tax_qb_imported %}
+            <small>Import a QuickBooks file on the QuickBooks page to choose a purchase tax item.</small>
+            {% endif %}
             <footer class="dialog-actions">
                 <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
                 <button type="submit">Save tax</button>

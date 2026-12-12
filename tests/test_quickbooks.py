@@ -147,15 +147,13 @@ def test_export_generation_blocks_and_balance(conn, client_id, tmp_path):
     method = next(m.id for m in lists_service.list_items(conn, client_id, "payment_method") if m.name == "Cheque")
     hst_id = taxes_service.create_tax(conn, client_id, "hst_gst", "GST 5%", "5")
     statement_id = _add_statement(conn, client_id, account_id, [
-        {"description": "AMZN MKTP", "amount": 10500, "vendor_id": vendor, "expense_id": office, "hst_tax_id": hst_id, "cheque_no": "1042"},
+        {"description": "AMZN MKTP", "amount": 10500, "vendor_id": vendor, "expense_id": office, "hst_tax_id": hst_id, "cheque_no": "1042", "payment_method_id": method},
         {"description": "ACME PAYMENT", "direction": "credit", "amount": 50000, "txn_type": "receivable", "customer_id": customer, "payment_method_id": method, "hst_tax_id": hst_id},
     ])
 
     with pytest.raises(ValidationError, match="Missing QuickBooks links"):
         qb.create_qb_export(conn, tmp_path, client_id, statement_id)
 
-    conn.execute("UPDATE accounts SET qb_payment_method = 'Cheque' WHERE id = ?", (account_id,))
-    conn.commit()
     _setup_links(conn, client_id, account_id, vendor, office, customer, method, hst_id)
     record, warnings = qb.create_qb_export(conn, tmp_path, client_id, statement_id)
 
@@ -420,7 +418,7 @@ def test_missing_qb_links_groups_by_record_and_counts_unassigned(conn, client_id
     assert "Tax vendor" in result["missing"]
     assert "HST/GST purchase tax item: GST 5%" in result["missing"]
     assert "Accounts Payable account" in result["missing"]
-    assert "Payment method for account: Chequing" in result["missing"]
+    assert "2 transactions with no expense payment method matched" in result["unassigned"]
     assert "1 transaction with no expense account matched" in result["unassigned"]
     assert "1 transaction with no vendor matched" in result["unassigned"]
 

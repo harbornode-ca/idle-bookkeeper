@@ -275,3 +275,50 @@ def test_payment_method_edit_rejects_unimported_quickbooks_name(http, tmp_path):
     assert response.status_code == 400
     assert "imported lists" in response.text
     assert f'<dialog id="edit-payment_method-{method_id}" open>' in response.text
+
+
+def test_tax_rows_show_quickbooks_purchase_item_mapping(http, tmp_path):
+    http.post(
+        "/clients/1/quickbooks/import",
+        files={"file": ("qb_lists.iif", QB_FIXTURE_PATH.read_bytes(), "application/octet-stream")},
+        follow_redirects=False,
+    )
+    http.post(
+        "/clients/1/statement-settings/taxes",
+        data={"kind": "hst_gst", "name": "GST 5%", "rate_percent": "5"},
+        follow_redirects=False,
+    )
+
+    text = http.get("/clients/1/statement-settings").text
+    assert "<th>QuickBooks purchase item</th>" in text
+    assert '<span class="qb-unlinked">Not linked</span>' in text
+    assert 'value="GST On Purchase 5%"' in text
+
+    response = http.post(
+        "/clients/1/statement-settings/taxes/1",
+        data={"name": "GST 5%", "rate_percent": "5", "qb_purchase_item": "GST On Purchase 5%"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert "<td>GST On Purchase 5%</td>" in http.get("/clients/1/statement-settings").text
+
+
+def test_tax_mapping_rejects_rate_mismatch(http, tmp_path):
+    http.post(
+        "/clients/1/quickbooks/import",
+        files={"file": ("qb_lists.iif", QB_FIXTURE_PATH.read_bytes(), "application/octet-stream")},
+        follow_redirects=False,
+    )
+    http.post(
+        "/clients/1/statement-settings/taxes",
+        data={"kind": "hst_gst", "name": "HST 13%", "rate_percent": "13"},
+        follow_redirects=False,
+    )
+
+    response = http.post(
+        "/clients/1/statement-settings/taxes/1",
+        data={"name": "HST 13%", "rate_percent": "13", "qb_purchase_item": "GST On Purchase 5%"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 400
+    assert "same rate" in response.text

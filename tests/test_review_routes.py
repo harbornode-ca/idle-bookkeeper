@@ -461,3 +461,28 @@ def test_exclude_and_include_buttons_toggle_transactions(http):
     all_view = http.get("/clients/1/statements/1/review?view=all").text
     assert "txn-excluded" not in all_view
     assert "Excluded (0)" in all_view
+
+
+def test_expense_rows_have_payment_method_selection(http):
+    text = http.get("/clients/1/statements/1/review").text
+    assert text.count('name="payment_method_1"') == 2  # expense and receivable sections
+
+    response = http.post(
+        "/clients/1/statements/1/review",
+        data={"view": "all", "txn_1": "1", "vendor_1": "", "expense_1": "", "payment_method_1": "2"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    text = http.get("/clients/1/statements/1/review").text
+    assert "selected>Cheque" in _select_segment(text, "payment_method_1")
+
+
+def test_bulk_payment_method_applies_to_expenses(http):
+    response = http.post(
+        "/clients/1/statements/1/review/bulk/payment-method",
+        data={"selected_ids": "1", "view": "all", "payment_method_id": "2"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    text = http.get("/clients/1/statements/1/review").text
+    assert "selected>Cheque" in _select_segment(text, "payment_method_1")

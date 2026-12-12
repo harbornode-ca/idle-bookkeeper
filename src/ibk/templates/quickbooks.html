@@ -182,8 +182,8 @@
                     <td>{{ row.name }}</td><td>{{ row.price }}</td><td>{{ row.account }}</td><td>{{ row.taxvend }}</td>
                     <td>
                         <select name="taxitem_{{ row.index }}">
-                            <option value="skip" {% if not row.suggestion_id %}selected{% endif %}>Skip</option>
-                            {% if row.rate_e4 %}<option value="create_qb">Create {{ row.name }} (QB)</option>{% endif %}
+                            <option value="skip">Skip</option>
+                            {% if row.rate_e4 %}<option value="create_qb" {% if not row.suggestion_id %}selected{% endif %}>Create {{ row.name }} (QB)</option>{% endif %}
                             {% for tax in taxes %}{% if tax.rate_e4 == row.rate_e4 %}<option value="tax:{{ tax.id }}" {% if row.suggestion_id == tax.id %}selected{% endif %}>{{ tax.name }} ({{ tax.rate_percent }}%)</option>{% endif %}{% endfor %}
                         </select>
                     </td>

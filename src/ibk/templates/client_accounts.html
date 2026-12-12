@@ -61,7 +61,6 @@
             - <strong>Type:</strong> {{ account.account_type }}
             - <strong>Currency:</strong> {{ account.currency }}
             - <strong>QuickBooks:</strong> {{ qb_link_cell(account.id, qb_links) }}
-            - <strong>QB Pay Method:</strong> {{ account.qb_payment_method or "Not set" }}
         </p>
         <div class="account-line account-status-line">
             <span>
@@ -111,17 +110,6 @@
             <input type="hidden" name="show_archived" value="{{ '1' if show_archived else '' }}">
             {{ account_fields(account, account_types, date_input_formats) }}
             {{ qb_link_field("account", account.id, qb_links, qb_options, qb_imported) }}
-            <label>QuickBooks payment method (vendor purchases)
-                <select name="qb_payment_method">
-                    <option value="">None</option>
-                    {% for pay_name in qb_payment_methods %}
-                    <option value="{{ pay_name }}" {% if pay_name == account.qb_payment_method %}selected{% endif %}>{{ pay_name }}</option>
-                    {% endfor %}
-                    {% if account.qb_payment_method and account.qb_payment_method not in qb_payment_methods %}
-                    <option value="{{ account.qb_payment_method }}" selected>{{ account.qb_payment_method }}</option>
-                    {% endif %}
-                </select>
-            </label>
             <footer class="dialog-actions">
                 <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
                 <button type="submit">Save account</button>

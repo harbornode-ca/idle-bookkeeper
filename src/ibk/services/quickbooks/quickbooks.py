@@ -188,6 +188,88 @@ def imported_entities(conn, upload_dir: Path, client_id, kind: str) -> list[dict
     return sorted(found.values(), key=lambda entity: entity["name"].lower())
 
 
+def imported_purchase_items(conn, upload_dir: Path, client_id) -> list[dict]:
+    get_client(conn, client_id)
+    found: dict[str, dict] = {}
+    for batch in list_imports(conn, client_id):
+        path = import_path(upload_dir, batch["stored_path"])
+        if not path.exists():
+            continue
+        doc = parse_iif(path.read_bytes())
+        for r in doc.sections.get("INVITEM", []):
+            name = (r.get("NAME") or "").strip()
+            if r.get("INVITEMTYPE") != "COMPTAX" or r.get("HIDDEN") == "Y" or not name:
+                continue
+            if "purchase" not in name.lower():
+                continue
+            price_raw = r.get("PRICE", "")
+            try:
+                rate_e4 = taxes_service.parse_rate_percent(price_raw) if price_raw else None
+            except ValidationError:
+                rate_e4 = None
+            found.setdefault(
+                name.lower(),
+                {
+                    "name": name,
+                    "refnum": r.get("REFNUM", ""),
+                    "price": price_raw,
+                    "rate_e4": rate_e4,
+                    "account": r.get("ACCNT", ""),
+                },
+            )
+    return sorted(found.values(), key=lambda item: item["name"].lower())
+
+
+def purchase_item_links(conn, client_id) -> dict[int, str]:
+    rows = conn.execute(
+        "SELECT entity_id, qb_name FROM qb_links WHERE client_id = ? "
+        "AND entity_kind = 'tax_item' AND role = 'purchase' AND entity_id IS NOT NULL",
+        (client_id,),
+    ).fetchall()
+    return {row["entity_id"]: row["qb_name"] for row in rows}
+
+
+def check_purchase_item_link(conn, upload_dir: Path, client_id, tax_id, item_name) -> None:
+    item_name = (item_name or "").strip()
+    if not item_name:
+        return
+    try:
+        tax = taxes_service.get_tax(conn, client_id, tax_id)
+    except NotFoundError:
+        raise ValidationError("Choose a valid HST/GST tax.")
+    item = next(
+        (i for i in imported_purchase_items(conn, upload_dir, client_id)
+         if i["name"].lower() == item_name.lower()),
+        None,
+    )
+    if item is None:
+        raise ValidationError("Choose a QuickBooks purchase tax item from the imported lists.")
+    if tax.kind != "hst_gst" or item["rate_e4"] is None or tax.rate_e4 != item["rate_e4"]:
+        raise ValidationError(
+            "A purchase tax item can only be assigned to an HST/GST tax with the same rate."
+        )
+
+
+def set_purchase_item_link(conn, upload_dir: Path, client_id, tax_id, item_name) -> None:
+    check_purchase_item_link(conn, upload_dir, client_id, tax_id, item_name)
+    item_name = (item_name or "").strip()
+    current = find_link(conn, client_id, "tax_item", tax_id, "purchase")
+    if not item_name:
+        if current is not None:
+            delete_link(conn, client_id, current["id"])
+        return
+    if current is not None and current["qb_name"].lower() == item_name.lower():
+        return
+    item = next(
+        i for i in imported_purchase_items(conn, upload_dir, client_id)
+        if i["name"].lower() == item_name.lower()
+    )
+    upsert_link(
+        conn, client_id, "tax_item", tax_id, item["name"],
+        item["refnum"], "COMPTAX", item["price"], "purchase",
+    )
+
+
 def entity_links(conn, client_id, kind: str) -> dict[int, str]:
     rows = conn.execute(
         "SELECT entity_id, qb_name FROM qb_links WHERE client_id = ? "
@@ -268,7 +350,7 @@ def unlinked_entities(conn, client_id, statement_id) -> list[dict]:
         return []
     needed = [("account", statement["account_id"])]
     rows = conn.execute(
-        "SELECT txn_type, vendor_id, expense_account_id, customer_id, payment_method_id, from_account_id "
+        "SELECT txn_type, direction, vendor_id, expense_account_id, customer_id, payment_method_id, from_account_id "
         "FROM transactions WHERE statement_id = ? AND excluded = 0",
         (statement_id,),
     ).fetchall()
@@ -276,6 +358,8 @@ def unlinked_entities(conn, client_id, statement_id) -> list[dict]:
         if row["txn_type"] == "expense":
             needed.append(("vendor", row["vendor_id"]))
             needed.append(("expense_account", row["expense_account_id"]))
+            if row["direction"] == "debit":
+                needed.append(("payment_method", row["payment_method_id"]))
         elif row["txn_type"] == "receivable":
             needed.append(("customer", row["customer_id"]))
             needed.append(("payment_method", row["payment_method_id"]))
@@ -323,14 +407,7 @@ def missing_qb_links(conn, client_id, statement_id) -> dict:
     if purchases["n"]:
         if not find_special(conn, client_id, "accounts_payable"):
             missing.append("Accounts Payable account")
-        acct = conn.execute(
-            "SELECT name, qb_payment_method FROM accounts WHERE id = ?",
-            (conn.execute(
-                "SELECT account_id FROM statements WHERE id = ?", (statement_id,)
-            ).fetchone()["account_id"],),
-        ).fetchone()
-        if acct is not None and not acct["qb_payment_method"]:
-            missing.append(f"Payment method for account: {acct['name']}")
+        pass
     taxed = conn.execute(
         "SELECT COUNT(*) AS n FROM transactions WHERE statement_id = ? AND excluded = 0 "
         "AND txn_type = 'expense' AND hst_gst_tax_id IS NOT NULL",
@@ -360,6 +437,7 @@ def missing_qb_links(conn, client_id, statement_id) -> dict:
         ("expense account", "txn_type = 'expense' AND expense_account_id IS NULL"),
         ("vendor", "txn_type = 'expense' AND vendor_id IS NULL"),
         ("customer", "txn_type = 'receivable' AND customer_id IS NULL"),
+        ("expense payment method", "txn_type = 'expense' AND direction = 'debit' AND payment_method_id IS NULL"),
         ("payment method", "txn_type = 'receivable' AND payment_method_id IS NULL"),
         ("from account", "txn_type = 'payment' AND from_account_id IS NULL"),
     ):
@@ -813,11 +891,10 @@ def _special_name(conn, client_id, role):
 def generate_blocks(conn, client_id, statement_id):
     statement = get_statement(conn, client_id, statement_id)
     account_type_row = conn.execute(
-        "SELECT account_type, name, qb_payment_method FROM accounts WHERE id = ?",
+        "SELECT account_type, name FROM accounts WHERE id = ?",
         (statement.account_id,),
     ).fetchone()
     account_type = account_type_row["account_type"]
-    pay_method = account_type_row["qb_payment_method"] or ""
     rows = conn.execute(
         "SELECT t.*, ht.rate_e4 AS hst_rate FROM transactions t "
         "LEFT JOIN taxes ht ON ht.id = t.hst_gst_tax_id "
@@ -865,10 +942,16 @@ def generate_blocks(conn, client_id, statement_id):
                 # bill payment carrying the account's payment method.
                 if not ap_account:
                     missing.append("Link needed: Accounts Payable account")
+                pay_method = (
+                    _link_name(conn, client_id, "payment_method", row["payment_method_id"])
+                    if row["payment_method_id"]
+                    else None
+                )
                 if not pay_method:
                     missing.append(
-                        f"Link needed: payment method for account {account_type_row['name']}"
+                        f"Link needed: payment method for transaction {row['id']}"
                     )
+                    pay_method = ""
                 splits = [
                     {"account": exp_name, "name": vendor_name, "amount_cents": subtotal, "memo": memo}
                 ]

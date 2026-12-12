@@ -48,7 +48,7 @@
     <button type="button" class="secondary outline" data-requires-type="expense" data-bulk-dialog="bulk-vendor-dialog">Assign Vendor</button>
     <button type="button" class="secondary outline" data-requires-type="expense" data-bulk-dialog="bulk-expense-dialog">Assign Expense Account</button>
     <button type="button" class="secondary outline" data-requires-type="receivable" data-bulk-dialog="bulk-customer-dialog">Assign Customer</button>
-    <button type="button" class="secondary outline" data-requires-type="receivable" data-bulk-dialog="bulk-payment-method-dialog">Assign Payment Method</button>
+    <button type="button" class="secondary outline" data-bulk-dialog="bulk-payment-method-dialog">Assign Payment Method</button>
     <button type="button" class="secondary outline" data-requires-type="payment" data-bulk-dialog="bulk-from-account-dialog">Assign From Acc</button>
 </div>
 {% endif %}
@@ -108,6 +108,14 @@
                         <option value="{{ expense.id }}" {% if expense.id == txn.expense_account_id %}selected{% endif %}>{{ expense.name }}</option>
                         {% endfor %}
                         <option value="__add_expense__">+ Add expense account…</option>
+                    </select>
+                    <strong>Payment Method:</strong>
+                    <select form="review-form" name="payment_method_{{ txn.id }}" class="txn-select" data-current="{{ txn.payment_method_id or '' }}">
+                        <option value="">None</option>
+                        {% for item in payment_methods %}
+                        <option value="{{ item.id }}" {% if item.id == txn.payment_method_id %}selected{% endif %}>{{ item.name }}</option>
+                        {% endfor %}
+                        <option value="__add_payment_method__">+ Add payment method…</option>
                     </select>
                 </p>
                 <p class="txn-line txn-match-line">

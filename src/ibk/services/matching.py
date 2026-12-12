@@ -1201,7 +1201,12 @@ def bulk_assign_field(conn, client_id, statement_id, transaction_ids, field, val
     if expected is None:
         raise ValidationError("Unknown bulk assignment.")
     rows = _bulk_rows(conn, client_id, statement_id, transaction_ids)
-    if any(row["txn_type"] != expected for row in rows):
+    if field == "payment_method":
+        if any(row["txn_type"] not in ("expense", "receivable") for row in rows):
+            raise ValidationError(
+                "Select only Expense or Receivable transactions for this assignment."
+            )
+    elif any(row["txn_type"] != expected for row in rows):
         raise ValidationError(
             f"Select only {TXN_TYPE_LABELS[expected]} transactions for this assignment."
         )
