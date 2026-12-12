@@ -12,15 +12,6 @@
         <option value="__add_hst_gst__">+ Add HST/GST…</option>
     </select>
 </label>
-<label><strong>PST:</strong>
-    <select form="review-form" name="pst_{{ txn.id }}" class="txn-select txn-tax-pst" data-current="{{ txn.pst_tax_id or '' }}">
-        <option value="">None</option>
-        {% for tax in pst_taxes %}
-        <option value="{{ tax.id }}" {% if tax.id == txn.pst_tax_id %}selected{% endif %}>{{ tax.name }} ({{ tax.rate_percent }}%)</option>
-        {% endfor %}
-        <option value="__add_pst__">+ Add PST…</option>
-    </select>
-</label>
 {% endmacro %}
 
 {% block content %}
@@ -42,9 +33,9 @@
         <li><a href="?view=unmatched" {% if view == "unmatched" %}aria-current="page"{% endif %}>Unmatched ({{ counts.unmatched }})</a></li>
         <li><a href="?view=review" {% if view == "review" %}aria-current="page"{% endif %}>Needs review ({{ counts.review }})</a></li>
         <li><a href="?view=expense" {% if view == "expense" %}aria-current="page"{% endif %}>Expenses ({{ counts.expense }})</a></li>
-        <li><a href="?view=deposit" {% if view == "deposit" %}aria-current="page"{% endif %}>Deposits ({{ counts.deposit }})</a></li>
         <li><a href="?view=receivable" {% if view == "receivable" %}aria-current="page"{% endif %}>Receivables ({{ counts.receivable }})</a></li>
         <li><a href="?view=payment" {% if view == "payment" %}aria-current="page"{% endif %}>Payments ({{ counts.payment }})</a></li>
+        <li><a href="?view=excluded" {% if view == "excluded" %}aria-current="page"{% endif %}>Excluded ({{ counts.excluded }})</a></li>
     </ul>
 </nav>
 
@@ -54,7 +45,6 @@
     <button type="button" data-bulk-dialog="bulk-date-dialog">Change Date</button>
     <button type="button" data-bulk-dialog="bulk-type-dialog">Change Transaction type</button>
     <button type="button" data-bulk-dialog="bulk-hst-dialog">Set HST/GST</button>
-    <button type="button" data-bulk-dialog="bulk-pst-dialog">Set PST</button>
     <button type="button" class="secondary outline" data-requires-type="expense" data-bulk-dialog="bulk-vendor-dialog">Assign Vendor</button>
     <button type="button" class="secondary outline" data-requires-type="expense" data-bulk-dialog="bulk-expense-dialog">Assign Expense Account</button>
     <button type="button" class="secondary outline" data-requires-type="receivable" data-bulk-dialog="bulk-customer-dialog">Assign Customer</button>
@@ -69,9 +59,9 @@
 </form>
 <div id="review-table">
     {% for txn in transactions %}
-    <div class="txn-item" id="txn-{{ txn.id }}" data-txn-type="{{ txn.txn_type }}">
+    <div class="txn-item{% if txn.excluded %} txn-excluded{% endif %}" id="txn-{{ txn.id }}" data-txn-type="{{ txn.txn_type }}">
         <div class="txn-select-cell">
-            <input type="checkbox" class="txn-check" data-txn-id="{{ txn.id }}" data-txn-type="{{ txn.txn_type }}" aria-label="Select transaction">
+            <input type="checkbox" class="txn-check" data-txn-id="{{ txn.id }}" data-txn-type="{{ txn.txn_type }}" data-excluded="{{ 1 if txn.excluded else 0 }}" aria-label="Select transaction">
         </div>
         <div class="txn-main">
             <input type="hidden" form="review-form" name="txn_{{ txn.id }}" value="1">
@@ -126,23 +116,6 @@
                 </p>
             </div>
 
-            <div class="txn-section" data-section-type="deposit" {% if txn.txn_type != "deposit" %}hidden{% endif %}>
-                <p class="txn-line">
-                    <strong>Deposit Type:</strong>
-                    <select form="review-form" name="deposit_type_{{ txn.id }}" class="txn-select" data-current="{{ txn.deposit_type_id or '' }}">
-                        <option value="">None</option>
-                        {% for item in deposit_types %}
-                        <option value="{{ item.id }}" {% if item.id == txn.deposit_type_id %}selected{% endif %}>{{ item.name }}</option>
-                        {% endfor %}
-                        <option value="__add_deposit_type__">+ Add deposit type…</option>
-                    </select>
-                </p>
-                <p class="txn-line txn-match-line">
-                    {{ tax_selects(txn) }}
-                    <span><strong>Match:</strong> {{ txn.match_codes_by_type.deposit }}</span>
-                </p>
-            </div>
-
             <div class="txn-section" data-section-type="receivable" {% if txn.txn_type != "receivable" %}hidden{% endif %}>
                 <p class="txn-line">
                     <strong>Customer:</strong>
@@ -183,6 +156,9 @@
                 </p>
             </div>
 
+            {% if txn.excluded %}
+            <p class="txn-line"><small class="error">Excluded from export</small></p>
+            {% endif %}
             {% if txn.low_confidence or txn.match_notes %}
             <p class="txn-line">
                 {% if txn.low_confidence %}<small class="error">Low confidence: {{ txn.confidence_notes }}</small>{% endif %}
@@ -200,6 +176,12 @@
 {% if transactions %}
 <div class="sticky-actions">
     <a role="button" class="go-export secondary outline" href="#export">Go to export</a>
+    <form method="post" action="/clients/{{ client.id }}/statements/{{ statement.id }}/review/bulk/exclude">
+        <input type="hidden" name="selected_ids" id="exclude-selected-ids" value="">
+        <input type="hidden" name="view" value="{{ view }}">
+        <input type="hidden" name="excluded" id="exclude-mode" value="1">
+        <button type="submit" id="exclude-btn" class="secondary outline" disabled>Exclude Trn</button>
+    </form>
     <form method="post" action="/clients/{{ client.id }}/statements/{{ statement.id }}/rematch">
         <button type="submit" class="secondary outline">Rematch</button>
     </form>
@@ -209,17 +191,28 @@
 
 <article id="export">
     <h2>Export</h2>
-    <p><small>All transactions export to CSV, by type. Unmatched rows export with blank type-specific fields.</small></p>
+    <p><small>All non-excluded transactions export to CSV, by type. Unmatched rows export with blank type-specific fields. Taxes on receivables stay in the CSV only; QuickBooks payments post gross to Accounts Receivable.</small></p>
     <form method="post" action="/clients/{{ client.id }}/statements/{{ statement.id }}/export">
+        <label><input type="checkbox" name="include_excluded" value="1"> Include excluded transactions ({{ counts.excluded }})</label>
         <button type="submit">Export CSV</button>
     </form>
-    {% if qb_unlinked %}
-    <p class="error">Not linked to QuickBooks. Link these before exporting IIF:</p>
+    {% if qb_missing.missing %}
+    <p class="error">Missing QuickBooks links. Link these before exporting IIF:</p>
     <ul>
-        {% for item in qb_unlinked %}
-        <li>{{ item.label }}: {{ item.name }}</li>
+        {% for item in qb_missing.missing %}
+        <li>{{ item }}</li>
         {% endfor %}
     </ul>
+    <p><small><a href="/clients/{{ client.id }}/quickbooks">Open the QuickBooks page to set links</a></small></p>
+    {% endif %}
+    {% if qb_missing.unassigned %}
+    <p class="error">Not matched yet:</p>
+    <ul>
+        {% for item in qb_missing.unassigned %}
+        <li>{{ item }}</li>
+        {% endfor %}
+    </ul>
+    <p><small><a href="?view=unmatched">Review unmatched transactions</a></small></p>
     {% endif %}
     <form method="post" action="/clients/{{ client.id }}/quickbooks/exports/{{ statement.id }}">
         <button type="submit" class="secondary outline">Export IIF for QuickBooks</button>
@@ -309,21 +302,6 @@
     </article>
 </dialog>
 
-<dialog id="add-deposit-type-dialog">
-    <article>
-        <header><strong>Add deposit type</strong></header>
-        <form method="post" action="/clients/{{ client.id }}/statements/{{ statement.id }}/review/add-deposit-type">
-            <input type="hidden" name="txn_id" value="">
-            <input type="hidden" name="view" value="{{ view }}">
-            <label>Name <input name="name" required maxlength="120" autofocus></label>
-            <footer class="dialog-actions">
-                <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
-                <button type="submit">Add deposit type</button>
-            </footer>
-        </form>
-    </article>
-</dialog>
-
 <dialog id="add-payment-method-dialog">
     <article>
         <header><strong>Add payment method</strong></header>
@@ -351,23 +329,6 @@
             <footer class="dialog-actions">
                 <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
                 <button type="submit">Add HST/GST tax</button>
-            </footer>
-        </form>
-    </article>
-</dialog>
-
-<dialog id="add-pst-dialog">
-    <article>
-        <header><strong>Add PST tax</strong></header>
-        <form method="post" action="/clients/{{ client.id }}/statements/{{ statement.id }}/review/add-tax">
-            <input type="hidden" name="txn_id" value="">
-            <input type="hidden" name="view" value="{{ view }}">
-            <input type="hidden" name="kind" value="pst">
-            <label>Name <input name="name" required maxlength="120" autofocus></label>
-            <label>Rate percent <input name="rate_percent" required inputmode="decimal" placeholder="7"></label>
-            <footer class="dialog-actions">
-                <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
-                <button type="submit">Add PST tax</button>
             </footer>
         </form>
     </article>
@@ -454,7 +415,6 @@
             <label>Type
                 <select name="txn_type">
                     <option value="expense">Expense</option>
-                    <option value="deposit">Deposit</option>
                     <option value="receivable">Receivable</option>
                     <option value="payment">Payment</option>
                 </select>
@@ -482,26 +442,6 @@
             <footer class="dialog-actions">
                 <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
                 <button type="submit">Set HST/GST</button>
-            </footer>
-        </form>
-    </article>
-</dialog>
-
-<dialog id="bulk-pst-dialog">
-    <article>
-        <header><strong>Set PST</strong></header>
-        <form method="post" action="/clients/{{ client.id }}/statements/{{ statement.id }}/review/bulk/set-pst">
-            <input type="hidden" name="selected_ids" value="">
-            <input type="hidden" name="view" value="{{ view }}">
-            <label>PST
-                <select name="tax_id">
-                    <option value="">None</option>
-                    {% for tax in pst_taxes %}<option value="{{ tax.id }}">{{ tax.name }} ({{ tax.rate_percent }}%)</option>{% endfor %}
-                </select>
-            </label>
-            <footer class="dialog-actions">
-                <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
-                <button type="submit">Set PST</button>
             </footer>
         </form>
     </article>

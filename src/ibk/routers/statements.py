@@ -192,19 +192,16 @@ def _render_review(
             "customers": customers_service.list_customers(conn, client_id),
             "expense_accounts": clients_service.list_expense_accounts(conn, client_id),
             "accounts": clients_service.list_accounts(conn, client_id),
-            "deposit_types": _item_options(
-                conn, client_id, "deposit_type", transactions, "deposit_type_id"
-            ),
             "payment_methods": _item_options(
                 conn, client_id, "payment_method", transactions, "payment_method_id"
             ),
             "hst_gst_taxes": _tax_options(
                 conn, client_id, "hst_gst", transactions
             ),
-            "pst_taxes": _tax_options(conn, client_id, "pst", transactions),
             "exports": exports_service.list_exports(conn, client_id, statement_id),
             "qb_exports": qb_service.list_qb_exports(conn, client_id, statement_id),
             "qb_unlinked": qb_service.unlinked_entities(conn, client_id, statement_id),
+            "qb_missing": qb_service.missing_qb_links(conn, client_id, statement_id),
             "error": error,
             "status_labels": service.STATUS_LABELS,
         },
@@ -232,7 +229,7 @@ def _tax_options(conn, client_id, kind, transactions):
 
     options = taxes_service.list_taxes(conn, client_id, kind=kind)
     known = {tax.id for tax in options}
-    column = "hst_gst_tax_id" if kind == "hst_gst" else "pst_tax_id"
+    column = "hst_gst_tax_id"
     for txn in transactions:
         tax_id = txn[column]
         if tax_id is not None and tax_id not in known:
@@ -273,8 +270,8 @@ async def save_review_batch(
                 continue
             transaction_id = int(key[4:])
             current = conn.execute(
-                "SELECT vendor_id, expense_account_id, hst_gst_tax_id, pst_tax_id, "
-                "customer_id, payment_method_id, deposit_type_id, from_account_id "
+                "SELECT vendor_id, expense_account_id, hst_gst_tax_id, "
+                "customer_id, payment_method_id, from_account_id "
                 "FROM transactions WHERE id = ? AND statement_id = ?",
                 (transaction_id, statement_id),
             ).fetchone()
@@ -304,14 +301,10 @@ async def save_review_batch(
                 payment_method_id=resolved(
                     "payment_method", "payment method", "payment_method_id"
                 ),
-                deposit_type_id=resolved(
-                    "deposit_type", "deposit type", "deposit_type_id"
-                ),
                 from_account_id=resolved(
                     "from_account", "from account", "from_account_id"
                 ),
                 hst_gst_tax_id=resolved("hst_gst", "HST/GST tax", "hst_gst_tax_id"),
-                pst_tax_id=resolved("pst", "PST tax", "pst_tax_id"),
             )
     except ValidationError as exc:
         return _render_review(
@@ -356,6 +349,7 @@ def export_statement(
     request: Request,
     client_id: int,
     statement_id: int,
+    include_excluded: str = Form(""),
     conn: sqlite3.Connection = Depends(get_db),
 ) -> Response:
     from ibk.services import exports as exports_service
@@ -363,7 +357,8 @@ def export_statement(
     config = request.app.state.config
     try:
         record = exports_service.create_export(
-            conn, config.upload_dir, client_id, statement_id, config.date_format
+            conn, config.upload_dir, client_id, statement_id, config.date_format,
+            include_excluded=include_excluded == "1",
         )
     except ValidationError as exc:
         return _render_review(
@@ -469,7 +464,6 @@ def add_tax_from_review(
                 statement_id,
                 parsed_txn,
                 hst_gst_tax_id=tax_id if kind == "hst_gst" else None,
-                pst_tax_id=tax_id if kind == "pst" else None,
             )
     except ValidationError as exc:
         return _render_review(
@@ -487,20 +481,6 @@ def add_customer_from_review(request: Request, client_id: int, statement_id: int
         customer_id = customers_service.create_customer(conn, client_id, name)
         if parsed_txn is not None:
             _assign_new_entity(request, conn, client_id, statement_id, parsed_txn, customer_id=customer_id)
-    except ValidationError as exc:
-        return _render_review(request, conn, client_id, statement_id, view=view, error=str(exc), status=400)
-    return _review_redirect(client_id, statement_id, view, parsed_txn)
-
-
-@router.post("/{statement_id}/review/add-deposit-type")
-def add_deposit_type_from_review(request: Request, client_id: int, statement_id: int, txn_id: str = Form(""), view: str = Form("all"), name: str = Form(""), conn: sqlite3.Connection = Depends(get_db)) -> Response:
-    from ibk.services import transaction_lists as lists_service
-
-    parsed_txn = _parse_optional_id(txn_id, "transaction")
-    try:
-        item_id = lists_service.create_item(conn, client_id, "deposit_type", name)
-        if parsed_txn is not None:
-            _assign_new_entity(request, conn, client_id, statement_id, parsed_txn, deposit_type_id=item_id)
     except ValidationError as exc:
         return _render_review(request, conn, client_id, statement_id, view=view, error=str(exc), status=400)
     return _review_redirect(client_id, statement_id, view, parsed_txn)
@@ -632,11 +612,6 @@ def bulk_set_hst(request: Request, client_id: int, statement_id: int, selected_i
     return _bulk_tax(request, conn, client_id, statement_id, "hst_gst", selected_ids, tax_id, view)
 
 
-@router.post("/{statement_id}/review/bulk/set-pst")
-def bulk_set_pst(request: Request, client_id: int, statement_id: int, selected_ids: str = Form(""), view: str = Form("all"), tax_id: str = Form(""), conn: sqlite3.Connection = Depends(get_db)) -> Response:
-    return _bulk_tax(request, conn, client_id, statement_id, "pst", selected_ids, tax_id, view)
-
-
 def _bulk_assign(request, conn, client_id, statement_id, field, selected_ids, value_field, view):
     from ibk.services import matching as matching_service
 
@@ -675,6 +650,18 @@ def bulk_from_account(request: Request, client_id: int, statement_id: int, selec
     return _bulk_assign(request, conn, client_id, statement_id, "from_account", selected_ids, from_account_id, view)
 
 
+@router.post("/{statement_id}/review/bulk/exclude")
+def bulk_exclude(request: Request, client_id: int, statement_id: int, selected_ids: str = Form(""), view: str = Form("all"), excluded: str = Form("1"), conn: sqlite3.Connection = Depends(get_db)) -> Response:
+    from ibk.services import matching as matching_service
+
+    ids = _selected_ids(selected_ids)
+    try:
+        matching_service.bulk_set_excluded(conn, client_id, statement_id, ids, excluded == "1")
+    except ValidationError as exc:
+        return _render_review(request, conn, client_id, statement_id, view=view, error=str(exc), status=400)
+    return _bulk_redirect(client_id, statement_id, view, ids)
+
+
 def _assign_new_entity(
     request: Request,
     conn: sqlite3.Connection,
@@ -684,15 +671,13 @@ def _assign_new_entity(
     vendor_id: int | None = None,
     expense_id: int | None = None,
     hst_gst_tax_id: int | None = None,
-    pst_tax_id: int | None = None,
     customer_id: int | None = None,
     payment_method_id: int | None = None,
-    deposit_type_id: int | None = None,
 ) -> None:
     from ibk.services import matching as matching_service
 
     current = conn.execute(
-        "SELECT vendor_id, expense_account_id, hst_gst_tax_id, pst_tax_id "
+        "SELECT vendor_id, expense_account_id, hst_gst_tax_id "
         "FROM transactions WHERE id = ? AND statement_id = ?",
         (transaction_id, statement_id),
     ).fetchone()
@@ -708,13 +693,9 @@ def _assign_new_entity(
         hst_gst_tax_id=(
             hst_gst_tax_id if hst_gst_tax_id is not None else current["hst_gst_tax_id"]
         ),
-        pst_tax_id=pst_tax_id if pst_tax_id is not None else current["pst_tax_id"],
         customer_id=customer_id if customer_id is not None else matching_service._KEEP,
         payment_method_id=payment_method_id
         if payment_method_id is not None
-        else matching_service._KEEP,
-        deposit_type_id=deposit_type_id
-        if deposit_type_id is not None
         else matching_service._KEEP,
     )
     try:

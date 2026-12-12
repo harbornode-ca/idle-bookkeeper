@@ -2,10 +2,8 @@ const ADD_DIALOGS = {
     "__add_vendor__": "add-vendor-dialog",
     "__add_expense__": "add-expense-dialog",
     "__add_customer__": "add-customer-dialog",
-    "__add_deposit_type__": "add-deposit-type-dialog",
     "__add_payment_method__": "add-payment-method-dialog",
     "__add_hst_gst__": "add-hst-gst-dialog",
-    "__add_pst__": "add-pst-dialog",
 };
 
 function applyType(row, type) {
@@ -31,7 +29,7 @@ document.querySelectorAll(".txn-item").forEach((row) => {
     }
     typeSelect.addEventListener("change", () => {
         // Keep the tax choices made in the outgoing section.
-        ["txn-tax-hst", "txn-tax-pst"].forEach((klass) => {
+        ["txn-tax-hst"].forEach((klass) => {
             const active = row.querySelector(`.txn-section:not([hidden]) .${klass}`);
             const value = active ? active.value : "";
             row.querySelectorAll(`.${klass}`).forEach((select) => {
@@ -101,6 +99,17 @@ function updateBulkBar() {
     bulkBar.querySelectorAll("[data-requires-type]").forEach((button) => {
         button.hidden = !(types.size === 1 && types.has(button.dataset.requiresType));
     });
+    const excludeIds = document.getElementById("exclude-selected-ids");
+    const excludeMode = document.getElementById("exclude-mode");
+    const excludeBtn = document.getElementById("exclude-btn");
+    if (excludeIds && excludeMode && excludeBtn) {
+        excludeIds.value = checked.map((box) => box.dataset.txnId).join(",");
+        const allExcluded =
+            checked.length > 0 && checked.every((box) => box.dataset.excluded === "1");
+        excludeMode.value = allExcluded ? "0" : "1";
+        excludeBtn.textContent = allExcluded ? "Include Trn" : "Exclude Trn";
+        excludeBtn.disabled = checked.length === 0;
+    }
     document.body.classList.toggle("has-bulk-bar", checked.length > 0);
 }
 

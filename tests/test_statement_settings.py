@@ -99,7 +99,7 @@ def test_tax_crud_via_settings(http):
 def test_tax_create_with_invalid_rate_shows_error(http):
     response = http.post(
         "/clients/1/statement-settings/taxes",
-        data={"kind": "pst", "name": "Bad PST", "rate_percent": "nope"},
+        data={"kind": "hst_gst", "name": "Bad HST", "rate_percent": "nope"},
     )
 
     assert response.status_code == 400
@@ -122,26 +122,25 @@ def test_parse_and_format_rate_percent():
 
 
 def test_tax_service_crud_and_duplicates(conn, client_id):
-    tax_id = taxes_service.create_tax(conn, client_id, "pst", "PST 7%", "7")
+    tax_id = taxes_service.create_tax(conn, client_id, "hst_gst", "GST 5%", "5")
 
     tax = taxes_service.get_tax(conn, client_id, tax_id)
-    assert tax.name == "PST 7%" and tax.rate_e4 == 70000 and tax.rate_percent == "7"
+    assert tax.name == "GST 5%" and tax.rate_e4 == 50000 and tax.rate_percent == "5"
 
     with pytest.raises(ValidationError, match="already exists"):
-        taxes_service.create_tax(conn, client_id, "pst", "pst 7%", "8")
+        taxes_service.create_tax(conn, client_id, "hst_gst", "gst 5%", "6")
 
-    taxes_service.update_tax(conn, client_id, tax_id, "PST 8%", "8")
-    assert taxes_service.get_tax(conn, client_id, tax_id).rate_percent == "8"
+    taxes_service.update_tax(conn, client_id, tax_id, "GST 6%", "6")
+    assert taxes_service.get_tax(conn, client_id, tax_id).rate_percent == "6"
 
     taxes_service.set_tax_archived(conn, client_id, tax_id, True)
-    assert taxes_service.list_taxes(conn, client_id, kind="pst") == []
+    assert taxes_service.list_taxes(conn, client_id, kind="hst_gst") == []
 
 
-def test_assign_transaction_rejects_wrong_kind_tax(conn, client_id):
+def test_assign_transaction_rejects_unknown_tax(conn, client_id):
     account_id = clients_service.create_account(
         conn, client_id, "Main", "Bank", "CAD", "7888"
     )
-    pst_id = taxes_service.create_tax(conn, client_id, "pst", "PST 7%", "7")
     cursor = conn.execute(
         "INSERT INTO statements (client_id, account_id, original_filename, stored_path, "
         "content_type, size_bytes, sha256, status) VALUES (?, ?, 'x.pdf', 'x.pdf', "
@@ -164,16 +163,11 @@ def test_assign_transaction_rejects_wrong_kind_tax(conn, client_id):
     with pytest.raises(ValidationError, match="active tax"):
         matching.assign_transaction(
             conn, client_id, statement_id, txn_id, None, None,
-            hst_gst_tax_id=pst_id,
+            hst_gst_tax_id=99999,
         )
 
 
-def test_deposit_and_receivable_keyword_sections(http):
-    http.post(
-        "/clients/1/statement-settings/deposit-keywords",
-        data={"keyword": "PAYROLL"},
-        follow_redirects=False,
-    )
+def test_receivable_keyword_section(http):
     http.post(
         "/clients/1/statement-settings/receivable-keywords",
         data={"keyword": "PAYMENT RECEIVED"},
@@ -181,14 +175,13 @@ def test_deposit_and_receivable_keyword_sections(http):
     )
 
     text = http.get("/clients/1/statement-settings").text
-    assert "Deposit keywords" in text and "PAYROLL" in text
     assert "Receivable keywords" in text and "PAYMENT RECEIVED" in text
 
 
-def test_deposit_type_and_payment_method_sections(http):
+def test_payment_method_section(http):
     text = http.get("/clients/1/statement-settings").text
     # Seeded on client creation.
-    assert "Payroll" in text and "E-Transfer" in text
+    assert "E-Transfer" in text
 
     response = http.post(
         "/clients/1/statement-settings/payment-methods",

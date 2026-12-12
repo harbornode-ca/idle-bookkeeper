@@ -81,21 +81,15 @@ def _add_statement(conn, client_id, account_id, txns, account_type="Bank"):
     return statement_id
 
 
-def _setup_links(conn, client_id, account_id, vendor_id, expense_id, customer_id, method_id, deposit_type_id, hst_tax_id):
+def _setup_links(conn, client_id, account_id, vendor_id, expense_id, customer_id, method_id):
     qb.upsert_link(conn, client_id, "account", account_id, "Chequing", "8", "BANK", "1000")
     qb.upsert_link(conn, client_id, "vendor", vendor_id, "Amazon", "61")
     qb.upsert_link(conn, client_id, "expense_account", expense_id, "Office Supplies New", "36", "EXP", "6790")
     qb.upsert_link(conn, client_id, "customer", customer_id, "Acme Customer", "5")
     qb.upsert_link(conn, client_id, "payment_method", method_id, "Cheque", "2")
-    qb.upsert_link(conn, client_id, "deposit_type", deposit_type_id, "Sales", "17", "INC", "4010")
-    qb.upsert_link(conn, client_id, "tax_item", hst_tax_id, "GST On Purchase 5%", "101", "COMPTAX", "5.0%", "purchase")
-    qb.upsert_link(conn, client_id, "tax_item", hst_tax_id, "GST On Sales 5%", "102", "COMPTAX", "5.0%", "sales")
     qb.upsert_link(conn, client_id, "special", None, "GST/HST Payable", role="gst_hst_payable")
     qb.upsert_link(conn, client_id, "special", None, "Undeposited Funds", role="undeposited_funds")
     qb.upsert_link(conn, client_id, "special", None, "Accounts Receivable", role="accounts_receivable")
-    qb.upsert_link(conn, client_id, "special", None, "Receiver General", role="tax_vendor")
-    qb.upsert_link(conn, client_id, "tax_code", None, "G", role="code_G")
-    qb.upsert_link(conn, client_id, "tax_code", None, "S", role="code_S")
 
 
 def test_apply_import_creates_and_links(conn, client_id, tmp_path):
@@ -110,20 +104,11 @@ def test_apply_import_creates_and_links(conn, client_id, tmp_path):
         "vend_1": "create",
         "paymeth_0": "create",
         "paymeth_1": "skip",
-        "taxitem_0": "skip",
-        "taxitem_1": "skip",
     }
-    hst_id = taxes_service.create_tax(conn, client_id, "hst_gst", "GST 5%", "5")
-    selections["taxitem_0"] = f"tax:{hst_id}"
-    selections["taxrole_0"] = "purchase"
-    selections["taxitem_1"] = f"tax:{hst_id}"
-    selections["taxrole_1"] = "sales"
     specials = {
         "accounts_receivable": "Accounts Receivable",
         "undeposited_funds": "Undeposited Funds",
         "gst_hst_payable": "GST/HST Payable",
-        "pst_payable": "PST Payable",
-        "tax_vendor": "Receiver General",
     }
 
     batch = qb.apply_import(conn, tmp_path, client_id, batch_id, selections, specials)
@@ -135,8 +120,7 @@ def test_apply_import_creates_and_links(conn, client_id, tmp_path):
     aliases = {a.alias for a in vendors_service.list_aliases(conn, client_id, vendor)}
     assert "AMAZON.COM" in aliases
     assert qb.find_special(conn, client_id, "undeposited_funds")["qb_name"] == "Undeposited Funds"
-    assert qb.find_link(conn, client_id, "tax_item", hst_id, "purchase")["qb_name"] == "GST On Purchase 5%"
-    assert qb.find_link(conn, client_id, "tax_code", None, "code_G") is not None
+    assert qb.find_special(conn, client_id, "gst_hst_payable")["qb_name"] == "GST/HST Payable"
     with pytest.raises(ValidationError, match="already been applied"):
         qb.apply_import(conn, tmp_path, client_id, batch_id, selections, specials)
 
@@ -151,41 +135,41 @@ def test_export_generation_blocks_and_balance(conn, client_id, tmp_path):
     from ibk.services import transaction_lists as lists_service
 
     method = next(m.id for m in lists_service.list_items(conn, client_id, "payment_method") if m.name == "Cheque")
-    deposit_type = next(d.id for d in lists_service.list_items(conn, client_id, "deposit_type") if d.name == "Other Income")
     hst_id = taxes_service.create_tax(conn, client_id, "hst_gst", "GST 5%", "5")
     statement_id = _add_statement(conn, client_id, account_id, [
         {"description": "AMZN MKTP", "amount": 10500, "vendor_id": vendor, "expense_id": office, "hst_tax_id": hst_id, "cheque_no": "1042"},
-        {"description": "PAYROLL", "direction": "credit", "amount": 300000, "txn_type": "deposit", "deposit_type_id": deposit_type},
-        {"description": "ACME PAYMENT", "direction": "credit", "amount": 50000, "txn_type": "receivable", "customer_id": customer, "payment_method_id": method},
+        {"description": "ACME PAYMENT", "direction": "credit", "amount": 50000, "txn_type": "receivable", "customer_id": customer, "payment_method_id": method, "hst_tax_id": hst_id},
     ])
 
     with pytest.raises(ValidationError, match="Missing QuickBooks links"):
         qb.create_qb_export(conn, tmp_path, client_id, statement_id)
 
-    _setup_links(conn, client_id, account_id, vendor, office, customer, method, deposit_type, hst_id)
+    _setup_links(conn, client_id, account_id, vendor, office, customer, method)
     record, warnings = qb.create_qb_export(conn, tmp_path, client_id, statement_id)
 
     data = qb.qb_export_path(tmp_path, record).read_bytes()
     doc = parse_iif(data)
-    assert len(doc.transactions) == 3
+    assert len(doc.transactions) == 2
     by_type = {b["trns"]["TRNSTYPE"]: b for b in doc.transactions}
-    assert set(by_type) == {"CHECK", "DEPOSIT", "PAYMENT"}
+    assert set(by_type) == {"CHECK", "PAYMENT"}
     check = by_type["CHECK"]
     assert check["trns"]["ACCNT"] == "Chequing" and check["trns"]["AMOUNT"] == "-105.00"
     assert check["trns"]["DOCNUM"] == "1042"
     split_amounts = [float(s["AMOUNT"]) for s in check["splits"]]
     assert abs(sum(split_amounts) + float(check["trns"]["AMOUNT"])) < 0.001
-    tax_splits = [s for s in check["splits"] if s.get("INVITEM")]
-    assert tax_splits and tax_splits[0]["INVITEM"] == "GST On Purchase 5%"
-    assert tax_splits[0]["ACCNT"] == "GST/HST Payable"
+    assert all(not s.get("INVITEM") for s in check["splits"])
+    by_account = {s["ACCNT"]: float(s["AMOUNT"]) for s in check["splits"]}
+    assert by_account == {"Office Supplies New": 100.00, "GST/HST Payable": 5.00}
     payment = by_type["PAYMENT"]
     assert payment["trns"]["ACCNT"] == "Undeposited Funds"
+    # Receivables post gross to A/R; the HST/GST on the row stays CSV-only.
+    assert len(payment["splits"]) == 1 and float(payment["splits"][0]["AMOUNT"]) == -500.00
     assert payment["splits"][0]["PAYMETH"] == "Cheque"
     marked = conn.execute(
         "SELECT COUNT(*) FROM transactions WHERE statement_id = ? AND qb_batch_id = ?",
         (statement_id, record["id"]),
     ).fetchone()[0]
-    assert marked == 3
+    assert marked == 2
 
 
 @pytest.fixture
@@ -212,7 +196,7 @@ def test_quickbooks_page_and_import_flow(http, tmp_path):
     assert uploaded.status_code == 303
     preview = http.get("/clients/1/quickbooks?preview=1")
     assert "Office Supplies New" in preview.text
-    assert "GST On Purchase 5%" in preview.text
+    assert "HST/GST account (ITC)" in preview.text
     assert ">Create IBK account</option>" in preview.text
     assert 'name="acc_last4_0"' in preview.text
     # Pinned bar: export form on the left, Apply Import (preview form) on the right.
@@ -232,25 +216,6 @@ def test_quickbooks_page_and_import_flow(http, tmp_path):
     )
     assert applied.status_code == 303
     assert "Office Supplies New" in http.get("/clients/1/quickbooks").text
-
-
-def test_apply_import_tax_vendor_also_created_as_vendor(conn, client_id, tmp_path):
-    data = (
-        "!VEND\tNAME\tREFNUM\tPRINTAS\tHIDDEN\tDELCOUNT\n"
-        "VEND\tReceiver General\t1\tReceiver General\tN\t0\n"
-    ).encode("cp1252")
-    batch_id = qb.store_import(conn, tmp_path, client_id, "vendors.iif", data)
-
-    batch = qb.apply_import(
-        conn, tmp_path, client_id, batch_id,
-        {"vend_0": "create"},
-        {"tax_vendor": "Receiver General"},
-    )
-
-    assert batch["status"] == "applied"
-    assert qb.find_special(conn, client_id, "tax_vendor")["qb_name"] == "Receiver General"
-    vendor = vendors_service.list_vendors(conn, client_id)[0]
-    assert qb.find_link(conn, client_id, "vendor", vendor.id)["qb_name"] == "Receiver General"
 
 
 def test_apply_import_allows_sharing_a_qb_name(conn, client_id, tmp_path):
@@ -311,13 +276,6 @@ def test_apply_import_creates_credit_account_for_ccard(conn, client_id, tmp_path
     account = clients_service.list_accounts(conn, client_id)[0]
     assert account.name == "Visa Card"
     assert account.account_type == "Credit" and account.last4 == "9012"
-
-
-def test_special_name_fallback_for_manually_linked_tax_vendor(conn, client_id):
-    vendor = vendors_service.create_vendor(conn, client_id, "Receiver General")
-    qb.upsert_link(conn, client_id, "vendor", vendor, "Receiver General", role="tax_vendor")
-
-    assert qb._special_name(conn, client_id, "tax_vendor") == "Receiver General"
 
 
 def test_expense_account_link_set_change_and_clear(conn, client_id, tmp_path):
@@ -411,3 +369,52 @@ def test_unlinked_entities_lists_records_the_statement_uses(conn, client_id, tmp
     qb.set_entity_link(conn, tmp_path, client_id, "customer", customer, "Acme Customer")
     names = {m["name"] for m in qb.unlinked_entities(conn, client_id, statement_id)}
     assert names == {"Chequing", "Supplies"}
+
+
+def test_missing_qb_links_groups_by_record_and_counts_unassigned(conn, client_id, tmp_path):
+    from ibk.services import transaction_lists as lists_service
+
+    account = clients_service.create_account(conn, client_id, "Chequing", "Bank", "CAD", "7888")
+    customer = customers_service.create_customer(conn, client_id, "Acme Customer")
+    method = next(m.id for m in lists_service.list_items(conn, client_id, "payment_method") if m.name == "Cheque")
+    hst_id = taxes_service.create_tax(conn, client_id, "hst_gst", "GST 5%", "5")
+    office = clients_service.create_expense_account(conn, client_id, "Supplies")
+    vendor = vendors_service.create_vendor(conn, client_id, "Amazon", office)
+    statement_id = _add_statement(conn, client_id, account, [
+        {"description": "UNMATCHED SHOP"},
+        {"description": "ACME PAYMENT", "direction": "credit", "amount": 50000,
+         "txn_type": "receivable", "customer_id": customer, "payment_method_id": method},
+        {"description": "AMZN MKTP", "amount": 10500, "vendor_id": vendor,
+         "expense_id": office, "hst_tax_id": hst_id},
+    ])
+
+    result = qb.missing_qb_links(conn, client_id, statement_id)
+
+    assert "Account: Chequing" in result["missing"]
+    assert "Customer: Acme Customer" in result["missing"]
+    assert "Payment method: Cheque" in result["missing"]
+    assert "Undeposited Funds account" in result["missing"]
+    assert "Accounts Receivable account" in result["missing"]
+    assert "HST/GST account" in result["missing"]
+    assert "1 transaction with no expense account matched" in result["unassigned"]
+    assert "1 transaction with no vendor matched" in result["unassigned"]
+
+
+def test_excluded_transactions_are_not_exported_to_quickbooks(conn, client_id, tmp_path):
+    account = clients_service.create_account(conn, client_id, "Chequing", "Bank", "CAD", "7888")
+    office = clients_service.create_expense_account(conn, client_id, "Supplies")
+    vendor = vendors_service.create_vendor(conn, client_id, "Amazon", office)
+    customer = customers_service.create_customer(conn, client_id, "Acme Customer")
+    from ibk.services import transaction_lists as lists_service
+
+    method = next(m.id for m in lists_service.list_items(conn, client_id, "payment_method") if m.name == "Cheque")
+    statement_id = _add_statement(conn, client_id, account, [
+        {"description": "AMZN MKTP", "amount": 1000, "vendor_id": vendor, "expense_id": office},
+    ])
+    conn.execute("UPDATE transactions SET excluded = 1 WHERE statement_id = ?", (statement_id,))
+    conn.commit()
+    _setup_links(conn, client_id, account, vendor, office, customer, method)
+
+    with pytest.raises(ValidationError, match="no transactions to export"):
+        qb.create_qb_export(conn, tmp_path, client_id, statement_id)
+    assert qb.missing_qb_links(conn, client_id, statement_id) == {"missing": [], "unassigned": []}

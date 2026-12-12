@@ -25,7 +25,6 @@ _ENTITY_LABEL_TABLES = {
     "vendor": "vendors",
     "customer": "customers",
     "payment_method": "payment_methods",
-    "deposit_type": "deposit_types",
     "tax": "taxes",
 }
 
@@ -70,8 +69,6 @@ def _render_page(request, conn, client_id, *, preview_batch_id=None, error=None,
             "vendors": vendors_service.list_vendors(conn, client_id, include_archived=True),
             "customers": customers_service.list_customers(conn, client_id, include_archived=True),
             "payment_methods": lists_service.list_items(conn, client_id, "payment_method", include_archived=True),
-            "deposit_types": lists_service.list_items(conn, client_id, "deposit_type", include_archived=True),
-            "taxes": taxes_service.list_taxes(conn, client_id, include_archived=True),
         },
         status_code=status,
     )

@@ -125,10 +125,10 @@ def get_txns(conn, statement_id):
 # --- classification rules ---
 
 
-def test_bank_credit_is_a_deposit():
+def test_bank_credit_defaults_to_receivable():
     result = classify(account_type="Bank", direction="credit", description="PAYROLL",
                       payee="", is_cheque=False, keywords=[])
-    assert result.txn_type == "deposit"
+    assert result.txn_type == "receivable"
 
 
 def test_bank_debit_payment_keyword_is_an_expense():
@@ -211,7 +211,7 @@ def test_bank_deposits_and_card_payments_get_types(conn, client_id):
 
     bank_txns = get_txns(conn, bank_statement)
     credit_txns = get_txns(conn, credit_statement)
-    assert [t["txn_type"] for t in bank_txns] == ["deposit", "expense"]
+    assert [t["txn_type"] for t in bank_txns] == ["receivable", "expense"]
     assert credit_txns[0]["txn_type"] == "payment"
     assert credit_txns[1]["txn_type"] == "expense"
     assert "possible refund" in credit_txns[1]["match_notes"]
@@ -462,7 +462,7 @@ def test_review_counts(conn, client_id):
 
     assert counts == {
         "all": 2, "unmatched": 2, "review": 2,
-        "expense": 1, "deposit": 1, "receivable": 0, "payment": 0,
+        "expense": 1, "receivable": 1, "payment": 0, "excluded": 0,
     }
 
 
@@ -519,7 +519,7 @@ def test_bank_refund_keyword_is_included(conn, client_id):
     txns = get_txns(conn, statement_id)
     assert txns[0]["txn_type"] == "expense"
     assert "possible refund" in txns[0]["match_notes"]
-    assert txns[1]["txn_type"] == "deposit"
+    assert txns[1]["txn_type"] == "receivable"
 
 
 def test_bank_vendor_refund_without_keyword_is_included(conn, client_id):
@@ -552,7 +552,7 @@ def test_classify_uses_client_return_keywords():
         account_type="Bank", direction="credit", description="STORE REFUND",
         payee="", is_cheque=False, keywords=[], return_keywords=[],
     )
-    assert suppressed.txn_type == "deposit"
+    assert suppressed.txn_type == "receivable"
 
 
 def test_return_keywords_add_and_seed_suppression(conn, client_id):
@@ -624,28 +624,6 @@ def test_receivable_keyword_types_and_matches_customer_and_method(conn, client_i
     assert txn["payment_method_source"] == "keyword"
 
 
-def test_deposit_type_keyword_assignment(conn, client_id):
-    from ibk.services import transaction_lists as lists_service
-
-    payroll = next(
-        item.id
-        for item in lists_service.list_items(conn, client_id, "deposit_type")
-        if item.name == "Payroll"
-    )
-    lists_service.add_item_keyword(conn, client_id, "deposit_type", payroll, "PAYROLL")
-    account_id = add_account(conn, client_id)
-    statement_id = add_statement(conn, client_id, account_id, [
-        {"description": "ACME PAYROLL DEPOSIT", "direction": "credit"},
-    ])
-
-    match_statement(conn, statement_id, None)
-
-    txn = get_txns(conn, statement_id)[0]
-    assert txn["txn_type"] == "deposit"
-    assert txn["deposit_type_id"] == payroll
-    assert txn["deposit_type_source"] == "keyword"
-
-
 def test_manual_type_survives_rematch(conn, client_id):
     account_id = add_account(conn, client_id)
     statement_id = add_statement(conn, client_id, account_id, [
@@ -705,12 +683,12 @@ def test_bulk_assign_fields(conn, client_id):
 
 
 def test_classify_sources():
-    payroll = classify(account_type="Bank", direction="credit", description="PAYROLL",
-                       payee="", is_cheque=False, keywords=[], deposit_keywords=["PAYROLL"])
-    assert payroll.txn_type == "deposit" and payroll.source == "keyword"
+    received = classify(account_type="Bank", direction="credit", description="PAYMENT RECEIVED",
+                        payee="", is_cheque=False, keywords=[], receivable_keywords=["PAYMENT RECEIVED"])
+    assert received.txn_type == "receivable" and received.source == "keyword"
     plain = classify(account_type="Bank", direction="credit", description="SOMETHING",
-                     payee="", is_cheque=False, keywords=[], deposit_keywords=["PAYROLL"])
-    assert plain.txn_type == "deposit" and plain.source == "default"
+                     payee="", is_cheque=False, keywords=[], receivable_keywords=["PAYMENT RECEIVED"])
+    assert plain.txn_type == "receivable" and plain.source == "default"
 
 
 def test_embedding_guesses_type_from_manual_history(conn, client_id):
@@ -770,7 +748,7 @@ def test_keyword_type_beats_embedding_guess(conn, client_id):
     ])
     first_txn = get_txns(conn, first)[0]
     matching.assign_transaction(
-        conn, client_id, first, first_txn["id"], None, None, txn_type="deposit"
+        conn, client_id, first, first_txn["id"], None, None, txn_type="expense"
     )
     matching.add_receivable_keyword(conn, client_id, "PAYMENT RECEIVED")
     second = add_statement(conn, client_id, account_id, [
@@ -779,7 +757,7 @@ def test_keyword_type_beats_embedding_guess(conn, client_id):
     embedder = DictEmbedder([
         ("HISTORY", [1.0, 0.0, 0.0]),
         ("PAYMENT RECEIVED", [1.0, 0.0, 0.0]),
-        ("DEPOSIT", [0.0, 1.0, 0.0]),
+        ("EXPENSE", [0.0, 1.0, 0.0]),
     ])
 
     match_statement(conn, second, embedder)

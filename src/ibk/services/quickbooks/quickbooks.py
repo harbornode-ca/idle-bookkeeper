@@ -7,7 +7,6 @@ from pathlib import Path
 
 from ibk.services import clients as clients_service
 from ibk.services import customers as customers_service
-from ibk.services import taxes as taxes_service
 from ibk.services import transaction_lists as lists_service
 from ibk.services import vendors as vendors_service
 from ibk.services.clients import NotFoundError, ValidationError, get_client
@@ -21,19 +20,13 @@ LINK_KINDS = (
     "vendor",
     "customer",
     "payment_method",
-    "deposit_type",
-    "tax",
-    "tax_item",
     "class",
-    "tax_code",
     "special",
 )
 SPECIAL_ROLES = (
     "accounts_receivable",
     "undeposited_funds",
     "gst_hst_payable",
-    "pst_payable",
-    "tax_vendor",
 )
 _ENTITY_TABLES = {
     "expense_account": "expense_accounts",
@@ -41,8 +34,6 @@ _ENTITY_TABLES = {
     "vendor": "vendors",
     "customer": "customers",
     "payment_method": "payment_methods",
-    "deposit_type": "deposit_types",
-    "tax": "taxes",
 }
 
 
@@ -148,6 +139,7 @@ ENTITY_LINK_KINDS = {
     "account": ("accounts", "Account", "account"),
     "vendor": ("vendors", "Vendor", "vendor"),
     "customer": ("customers", "Customer", "customer"),
+    "payment_method": ("payment_methods", "Payment method", "payment method"),
 }
 
 
@@ -266,8 +258,8 @@ def unlinked_entities(conn, client_id, statement_id) -> list[dict]:
         return []
     needed = [("account", statement["account_id"])]
     rows = conn.execute(
-        "SELECT txn_type, vendor_id, expense_account_id, customer_id, from_account_id "
-        "FROM transactions WHERE statement_id = ?",
+        "SELECT txn_type, vendor_id, expense_account_id, customer_id, payment_method_id, from_account_id "
+        "FROM transactions WHERE statement_id = ? AND excluded = 0",
         (statement_id,),
     ).fetchall()
     for row in rows:
@@ -276,6 +268,7 @@ def unlinked_entities(conn, client_id, statement_id) -> list[dict]:
             needed.append(("expense_account", row["expense_account_id"]))
         elif row["txn_type"] == "receivable":
             needed.append(("customer", row["customer_id"]))
+            needed.append(("payment_method", row["payment_method_id"]))
         elif row["txn_type"] == "payment":
             needed.append(("account", row["from_account_id"]))
     missing, seen = [], set()
@@ -294,10 +287,54 @@ def unlinked_entities(conn, client_id, statement_id) -> list[dict]:
     return sorted(missing, key=lambda m: (m["label"], m["name"].lower()))
 
 
+def missing_qb_links(conn, client_id, statement_id) -> dict:
+    """Everything that would stop a QuickBooks export of this statement,
+    grouped for display: unlinked records and special accounts, plus
+    counts of rows with no matched record at all."""
+    missing = [
+        f"{m['label']}: {m['name']}"
+        for m in unlinked_entities(conn, client_id, statement_id)
+    ]
+    usage = conn.execute(
+        "SELECT COUNT(*) AS n FROM transactions WHERE statement_id = ? AND excluded = 0 "
+        "AND txn_type = 'receivable'",
+        (statement_id,),
+    ).fetchone()
+    if usage["n"]:
+        if not find_special(conn, client_id, "undeposited_funds"):
+            missing.append("Undeposited Funds account")
+        if not find_special(conn, client_id, "accounts_receivable"):
+            missing.append("Accounts Receivable account")
+    taxed = conn.execute(
+        "SELECT COUNT(*) AS n FROM transactions WHERE statement_id = ? AND excluded = 0 "
+        "AND txn_type = 'expense' AND hst_gst_tax_id IS NOT NULL",
+        (statement_id,),
+    ).fetchone()
+    if taxed["n"] and not find_special(conn, client_id, "gst_hst_payable"):
+        missing.append("HST/GST account")
+    unassigned = []
+    for label, where in (
+        ("expense account", "txn_type = 'expense' AND expense_account_id IS NULL"),
+        ("vendor", "txn_type = 'expense' AND vendor_id IS NULL"),
+        ("customer", "txn_type = 'receivable' AND customer_id IS NULL"),
+        ("payment method", "txn_type = 'receivable' AND payment_method_id IS NULL"),
+        ("from account", "txn_type = 'payment' AND from_account_id IS NULL"),
+    ):
+        n = conn.execute(
+            f"SELECT COUNT(*) AS n FROM transactions WHERE statement_id = ? "
+            f"AND excluded = 0 AND {where}",
+            (statement_id,),
+        ).fetchone()["n"]
+        if n:
+            noun = "transaction" if n == 1 else "transactions"
+            unassigned.append(f"{n} {noun} with no {label} matched")
+    return {"missing": missing, "unassigned": unassigned}
+
+
 def store_import(conn, upload_dir: Path, client_id: int, filename: str, data: bytes) -> int:
     get_client(conn, client_id)
     doc = parse_iif(data)
-    if not any(doc.sections.get(name) for name in ("ACCNT", "CUST", "VEND", "PAYMETH", "INVITEM")):
+    if not any(doc.sections.get(name) for name in ("ACCNT", "CUST", "VEND", "PAYMETH")):
         raise ValidationError("No QuickBooks lists found in that file.")
     directory = upload_dir / "qb-imports" / str(client_id)
     directory.mkdir(parents=True, exist_ok=True)
@@ -357,7 +394,6 @@ def build_preview(conn, client_id, data: bytes) -> dict:
     vendors = [(v.id, v.name) for v in vendors_service.list_vendors(conn, client_id, include_archived=True)]
     customers = [(c.id, c.name) for c in customers_service.list_customers(conn, client_id, include_archived=True)]
     methods = [(m.id, m.name) for m in lists_service.list_items(conn, client_id, "payment_method", include_archived=True)]
-    all_taxes = taxes_service.list_taxes(conn, client_id, include_archived=True)
 
     def account_suggestion(row):
         if row.get("ACCNTTYPE") in ("EXP", "COGS"):
@@ -414,41 +450,8 @@ def build_preview(conn, client_id, data: bytes) -> dict:
             }
             for i, r in enumerate(doc.sections.get("PAYMETH", []))
         ],
-        "tax_items": [],
-        "tax_codes": doc.sections.get("SALESTAXCODE", []),
         "classes": [r.get("NAME", "") for r in doc.sections.get("CLASS", [])],
     }
-    for i, r in enumerate(doc.sections.get("INVITEM", [])):
-        if r.get("INVITEMTYPE") != "COMPTAX":
-            continue
-        name = r.get("NAME", "")
-        lowered = name.lower()
-        role = "purchase" if "purchase" in lowered else "sales" if "sales" in lowered else ""
-        kind = "pst" if "pst" in lowered else "hst_gst" if ("gst" in lowered or "hst" in lowered) else ""
-        price_raw = r.get("PRICE", "")
-        rate_e4 = None
-        try:
-            rate_e4 = taxes_service.parse_rate_percent(price_raw) if price_raw else None
-        except ValidationError:
-            rate_e4 = None
-        suggestion_id = None
-        if kind and rate_e4 is not None:
-            for tax in all_taxes:
-                if tax.kind == kind and tax.rate_e4 == rate_e4:
-                    suggestion_id = tax.id
-                    break
-        preview["tax_items"].append(
-            {
-                "index": i,
-                "name": name,
-                "price": price_raw,
-                "account": r.get("ACCNT", ""),
-                "refnum": r.get("REFNUM", ""),
-                "role": role,
-                "kind": kind,
-                "suggestion_id": suggestion_id,
-            }
-        )
     return preview
 
 
@@ -606,28 +609,6 @@ def _apply_import_inner(conn, upload_dir: Path, client_id: int, import_id: int, 
                 conn.execute("UPDATE payment_methods SET archived = 1 WHERE id = ?", (entity_id,))
             linked += 1
 
-        tax_items = [r for r in doc.sections.get("INVITEM", []) if r.get("INVITEMTYPE") == "COMPTAX"]
-        for j, r in enumerate(tax_items):
-            value = choice("taxitem", j)
-            role = str(selections.get(f"taxrole_{j}", "")).strip()
-            if value == "skip" or not value.startswith("tax:"):
-                skipped += 1
-                continue
-            tax_id = int(value.split(":", 1)[1])
-            _upsert_link_row(
-                conn, client_id, "tax_item", tax_id, r.get("NAME", ""),
-                r.get("REFNUM", ""), "COMPTAX", r.get("PRICE", ""), role,
-            )
-            linked += 1
-
-        for code_row in doc.sections.get("SALESTAXCODE", []):
-            code = (code_row.get("CODE") or "").strip()
-            if code:
-                _upsert_link_row(
-                    conn, client_id, "tax_code", None, code,
-                    code_row.get("REFNUM", ""), "", "", f"code_{code}",
-                )
-
         for r in doc.sections.get("CLASS", []):
             name = (r.get("NAME") or "").strip()
             if name:
@@ -658,17 +639,7 @@ def _link_name(conn, client_id, kind, entity_id, role=""):
 
 def _special_name(conn, client_id, role):
     row = find_special(conn, client_id, role)
-    if row:
-        return row["qb_name"]
-    if role == "tax_vendor":
-        # Fallback for manually created vendor links carrying the role.
-        row = conn.execute(
-            "SELECT qb_name FROM qb_links WHERE client_id = ? AND entity_kind = 'vendor' "
-            "AND role = 'tax_vendor' ORDER BY id LIMIT 1",
-            (client_id,),
-        ).fetchone()
-        return row["qb_name"] if row else None
-    return None
+    return row["qb_name"] if row else None
 
 
 def generate_blocks(conn, client_id, statement_id):
@@ -678,10 +649,9 @@ def generate_blocks(conn, client_id, statement_id):
     ).fetchone()
     account_type = account_type_row["account_type"]
     rows = conn.execute(
-        "SELECT t.*, ht.rate_e4 AS hst_rate, pt.rate_e4 AS pst_rate FROM transactions t "
+        "SELECT t.*, ht.rate_e4 AS hst_rate FROM transactions t "
         "LEFT JOIN taxes ht ON ht.id = t.hst_gst_tax_id "
-        "LEFT JOIN taxes pt ON pt.id = t.pst_tax_id "
-        "WHERE t.statement_id = ? ORDER BY t.txn_date, t.id",
+        "WHERE t.statement_id = ? AND t.excluded = 0 ORDER BY t.txn_date, t.id",
         (statement_id,),
     ).fetchall()
     missing: list[str] = []
@@ -695,58 +665,7 @@ def generate_blocks(conn, client_id, statement_id):
         return name or ""
 
     statement_account = require_name("account", statement.account_id, "", "statement account")
-    tax_vendor = _special_name(conn, client_id, "tax_vendor") or ""
-
-    def tax_code_for(hst_id, pst_id):
-        if hst_id and pst_id:
-            role = "code_S"
-        elif hst_id:
-            role = "code_G"
-        elif pst_id:
-            role = "code_P"
-        else:
-            return ""
-        row = find_link(conn, client_id, "tax_code", None, role)
-        if not row:
-            missing.append(f"Link needed: sales tax code ({role})")
-            return ""
-        return row["qb_name"]
-
-    def tax_splits(row, total_cents, factor, variant, memo):
-        splits = []
-        subtotal, hst_amt, pst_amt = split_tax_amounts(
-            total_cents, row["hst_rate"], row["pst_rate"]
-        )
-        code = tax_code_for(row["hst_gst_tax_id"], row["pst_tax_id"])
-        for tax_id, amount, role in (
-            (row["hst_gst_tax_id"], hst_amt, "gst_hst_payable"),
-            (row["pst_tax_id"], pst_amt, "pst_payable"),
-        ):
-            if tax_id is None or amount == 0:
-                continue
-            item_name = _link_name(conn, client_id, "tax_item", tax_id, variant)
-            if not item_name:
-                missing.append(
-                    f"Link needed: QB tax item ({variant}) for tax #{tax_id} on transaction {row['id']}"
-                )
-                continue
-            payable = _special_name(conn, client_id, role)
-            if not payable:
-                missing.append(f"Link needed: {role} account")
-                continue
-            tax_row = taxes_service.get_tax(conn, client_id, tax_id)
-            splits.append(
-                {
-                    "account": payable,
-                    "name": tax_vendor,
-                    "amount_cents": factor * amount,
-                    "memo": memo,
-                    "invitem": item_name,
-                    "price": f"{tax_row.rate_percent}%",
-                    "taxcode": code,
-                }
-            )
-        return subtotal, splits
+    hst_account = _special_name(conn, client_id, "gst_hst_payable") or ""
 
     for row in rows:
         memo = f"{row['description']} IBK#{row['id']}".strip()[:500]
@@ -767,10 +686,24 @@ def generate_blocks(conn, client_id, statement_id):
                 f"expense account for transaction {row['id']}",
             )
             factor = 1 if direction == "debit" else -1
-            subtotal, tax_lines = tax_splits(row, total, factor, "purchase", memo)
+            subtotal, hst_amt = split_tax_amounts(total, row["hst_rate"])
             splits = [
                 {"account": exp_name, "name": vendor_name, "amount_cents": factor * subtotal, "memo": memo}
-            ] + tax_lines
+            ]
+            if hst_amt:
+                if not hst_account:
+                    missing.append("Link needed: HST/GST account")
+                else:
+                    # Input tax credit: a positive (debit) amount on the
+                    # HST/GST payable account reduces what is owed.
+                    splits.append(
+                        {
+                            "account": hst_account,
+                            "name": vendor_name,
+                            "amount_cents": factor * hst_amt,
+                            "memo": memo,
+                        }
+                    )
             if direction == "debit":
                 trns_type = "CHECK" if account_type == "Bank" else "CREDIT CARD"
                 trns_amount = -total
@@ -778,15 +711,6 @@ def generate_blocks(conn, client_id, statement_id):
                 trns_type = "DEPOSIT" if account_type == "Bank" else "CCARD REFUND"
                 trns_amount = total
             blocks.append(TxnBlock(trns_type, row["txn_date"], statement_account, vendor_name, trns_amount, splits, docnum, memo))
-        elif ttype == "deposit":
-            income_name = require_name(
-                "deposit_type", row["deposit_type_id"], "", f"deposit type for transaction {row['id']}"
-            )
-            subtotal, tax_lines = tax_splits(row, total, -1, "sales", memo)
-            splits = [
-                {"account": income_name, "name": "", "amount_cents": -subtotal, "memo": memo}
-            ] + tax_lines
-            blocks.append(TxnBlock("DEPOSIT", row["txn_date"], statement_account, "", total, splits, docnum, memo))
         elif ttype == "receivable":
             customer_name = require_name(
                 "customer", row["customer_id"], "", f"customer for transaction {row['id']}"
@@ -800,8 +724,6 @@ def generate_blocks(conn, client_id, statement_id):
             ar_name = _special_name(conn, client_id, "accounts_receivable") or ""
             if not ar_name:
                 missing.append("Link needed: Accounts Receivable account")
-            if row["hst_gst_tax_id"] or row["pst_tax_id"]:
-                warnings.append(f"Transaction {row['id']}: taxes on a receivable are not exported (payment applied to customer only).")
             splits = [
                 {
                     "account": ar_name,

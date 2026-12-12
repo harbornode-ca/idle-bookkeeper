@@ -14,12 +14,6 @@ def normalize_text(value: str) -> str:
 
 # kind -> (table, keyword table, item fk column, label singular, label for messages)
 _LISTS = {
-    "deposit_type": (
-        "deposit_types",
-        "deposit_type_keywords",
-        "deposit_type_id",
-        "Deposit type",
-    ),
     "payment_method": (
         "payment_methods",
         "payment_method_keywords",
@@ -57,7 +51,7 @@ def _config(kind: str):
     try:
         return _LISTS[kind]
     except KeyError:
-        raise ValidationError("Choose deposit types or payment methods.")
+        raise ValidationError("Choose payment methods.")
 
 
 def list_items(

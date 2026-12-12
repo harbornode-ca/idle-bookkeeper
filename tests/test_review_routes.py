@@ -65,12 +65,12 @@ def test_review_page_shows_transactions_and_filters(http):
     assert "Pizza" in response.text
 
 
-def test_rematch_types_deposit(http):
+def test_rematch_types_receivable(http):
     http.post("/clients/1/statements/1/rematch", follow_redirects=False)
 
-    text = http.get("/clients/1/statements/1/review?view=deposit").text
+    text = http.get("/clients/1/statements/1/review?view=receivable").text
     assert "PAYROLL" in text
-    assert 'value="deposit" selected' in text
+    assert 'value="receivable" selected' in text
 
 
 def test_batch_save_assigns_and_redirects_to_table(http):
@@ -93,8 +93,8 @@ def test_batch_save_assigns_and_redirects_to_table(http):
     assert response.headers["location"] == "/clients/1/statements/1/review?view=all#review-table"
     text = http.get("/clients/1/statements/1/review").text
     assert 'value="1" selected' in _select_segment(text, "vendor_1")
-    deposit_view = http.get("/clients/1/statements/1/review?view=deposit").text
-    assert "PAYROLL" in deposit_view
+    receivable_view = http.get("/clients/1/statements/1/review?view=receivable").text
+    assert "PAYROLL" in receivable_view
 
 
 def test_review_page_has_sticky_action_bar_and_no_row_save_buttons(http):
@@ -183,15 +183,15 @@ def test_review_for_missing_statement_is_not_found(http):
     assert response.status_code == 404
 
 
-def test_deposit_rows_show_deposit_layout(http):
+def test_receivable_rows_show_receivable_layout(http):
     http.post("/clients/1/statements/1/rematch", follow_redirects=False)
 
-    text = http.get("/clients/1/statements/1/review?view=deposit").text
+    text = http.get("/clients/1/statements/1/review?view=receivable").text
 
-    # PAYROLL (txn 2) is a deposit: deposit section visible, others hidden,
-    # and there is no Include checkbox any more.
-    assert 'name="deposit_type_2"' in text
-    assert 'data-section-type="deposit"' in text
+    # PAYROLL (txn 2) is a receivable: receivable section visible, others
+    # hidden, and there is no Include checkbox any more.
+    assert 'name="customer_2"' in text
+    assert 'data-section-type="receivable"' in text
     assert 'class="include-toggle"' not in text
     assert 'class="txn-check"' in text
     assert "js/review.js" in text
@@ -257,11 +257,9 @@ def test_review_dropdowns_offer_add_options_and_dialogs(http):
     assert "__add_vendor__" in text
     assert "__add_expense__" in text
     assert "__add_hst_gst__" in text
-    assert "__add_pst__" in text
     assert 'id="add-vendor-dialog"' in text
     assert 'id="add-expense-dialog"' in text
     assert 'id="add-hst-gst-dialog"' in text
-    assert 'id="add-pst-dialog"' in text
 
 
 def _select_segment(text, name):
@@ -275,21 +273,13 @@ def test_tax_dropdowns_are_before_match_on_match_line(http):
         data={"kind": "hst_gst", "name": "HST 13%", "rate_percent": "13"},
         follow_redirects=False,
     )
-    http.post(
-        "/clients/1/statement-settings/taxes",
-        data={"kind": "pst", "name": "PST 7%", "rate_percent": "7"},
-        follow_redirects=False,
-    )
-
     text = http.get("/clients/1/statements/1/review").text
 
     assert "HST 13% (13%)" in _select_segment(text, "hst_gst_1")
-    assert "PST 7% (7%)" in _select_segment(text, "pst_1")
     assert 'value="">None</option>' in _select_segment(text, "hst_gst_1")
     hst_at = text.index('name="hst_gst_1"')
-    pst_at = text.index('name="pst_1"')
     match_at = text.index("Match:</strong>")
-    assert hst_at < match_at and pst_at < match_at
+    assert hst_at < match_at
 
 
 def test_batch_save_persists_taxes(http):
@@ -298,12 +288,6 @@ def test_batch_save_persists_taxes(http):
         data={"kind": "hst_gst", "name": "HST 13%", "rate_percent": "13"},
         follow_redirects=False,
     )
-    http.post(
-        "/clients/1/statement-settings/taxes",
-        data={"kind": "pst", "name": "PST 7%", "rate_percent": "7"},
-        follow_redirects=False,
-    )
-
     response = http.post(
         "/clients/1/statements/1/review",
         data={
@@ -312,7 +296,6 @@ def test_batch_save_persists_taxes(http):
             "vendor_1": "",
             "expense_1": "",
             "hst_gst_1": "1",
-            "pst_1": "2",
             "included_1": "1",
         },
         follow_redirects=False,
@@ -321,7 +304,6 @@ def test_batch_save_persists_taxes(http):
 
     text = http.get("/clients/1/statements/1/review").text
     assert "selected>HST 13% (13%)" in _select_segment(text, "hst_gst_1")
-    assert "selected>PST 7% (7%)" in _select_segment(text, "pst_1")
 
 
 def test_add_tax_from_dropdown_assigns_to_row(http):
@@ -330,8 +312,8 @@ def test_add_tax_from_dropdown_assigns_to_row(http):
         data={
             "txn_id": "1",
             "view": "all",
-            "kind": "pst",
-            "name": "PST 8%",
+            "kind": "hst_gst",
+            "name": "HST 8%",
             "rate_percent": "8",
         },
         follow_redirects=False,
@@ -340,7 +322,7 @@ def test_add_tax_from_dropdown_assigns_to_row(http):
     assert response.status_code == 303
     assert response.headers["location"].endswith("#txn-1")
     text = http.get("/clients/1/statements/1/review").text
-    assert "selected>PST 8% (8%)" in _select_segment(text, "pst_1")
+    assert "selected>HST 8% (8%)" in _select_segment(text, "hst_gst_1")
 
 
 def test_edit_date_year_and_month_only(http):
@@ -421,7 +403,7 @@ def test_bulk_set_tax_and_type(http):
 def test_bulk_assign_rejects_mixed_types(http):
     http.post("/clients/1/statements/1/rematch", follow_redirects=False)
 
-    # After rematch txn 1 is an expense and txn 2 a deposit, so assigning a
+    # After rematch txn 1 is an expense and txn 2 a receivable, so assigning a
     # customer to both is rejected.
     response = http.post(
         "/clients/1/statements/1/review/bulk/customer",
@@ -445,5 +427,37 @@ def test_bulk_assign_from_account_on_payments(http):
 def test_export_section_lists_records_not_linked_to_quickbooks(http):
     text = http.get("/clients/1/statements/1/review").text
 
-    assert "Not linked to QuickBooks. Link these before exporting IIF:" in text
+    assert "Missing QuickBooks links. Link these before exporting IIF:" in text
     assert "<li>Account: Chequing</li>" in text
+
+
+def test_exclude_and_include_buttons_toggle_transactions(http):
+    text = http.get("/clients/1/statements/1/review").text
+    assert 'id="exclude-btn"' in text and "Exclude Trn" in text
+
+    response = http.post(
+        "/clients/1/statements/1/review/bulk/exclude",
+        data={"selected_ids": "1", "view": "all", "excluded": "1"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+
+    all_view = http.get("/clients/1/statements/1/review?view=all").text
+    assert "txn-excluded" in all_view and "Excluded from export" in all_view
+    assert "Excluded (1)" in all_view
+    excluded_view = http.get("/clients/1/statements/1/review?view=excluded").text
+    assert "SQ *JOES PIZZA 1234" in excluded_view
+    assert "PAYROLL" not in excluded_view
+
+    http.post("/clients/1/statements/1/rematch", follow_redirects=False)
+    assert "PAYROLL" not in http.get("/clients/1/statements/1/review?view=excluded").text
+    assert "SQ *JOES PIZZA 1234" in http.get("/clients/1/statements/1/review?view=excluded").text
+
+    http.post(
+        "/clients/1/statements/1/review/bulk/exclude",
+        data={"selected_ids": "1", "view": "excluded", "excluded": "0"},
+        follow_redirects=False,
+    )
+    all_view = http.get("/clients/1/statements/1/review?view=all").text
+    assert "txn-excluded" not in all_view
+    assert "Excluded (0)" in all_view

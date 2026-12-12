@@ -178,6 +178,10 @@ td.actions form button {
     font-weight: 600;
 }
 
+.txn-excluded {
+    opacity: 0.45;
+}
+
 .inline-form {
     display: inline;
 }

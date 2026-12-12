@@ -61,24 +61,16 @@
     <form method="post" id="qb-preview-form" action="/clients/{{ client.id }}/quickbooks/imports/{{ preview.batch_id }}/apply">
         <h3>Special accounts</h3>
         <div class="grid">
-            {% for role, label in [("accounts_receivable", "Accounts Receivable"), ("undeposited_funds", "Undeposited Funds"), ("gst_hst_payable", "GST/HST Payable"), ("pst_payable", "PST Payable")] %}
+            {% for role, label, default_name in [("accounts_receivable", "Accounts Receivable", "Accounts Receivable"), ("undeposited_funds", "Undeposited Funds", "Undeposited Funds"), ("gst_hst_payable", "HST/GST account (ITC)", "GST/HST Payable")] %}
             <label>{{ label }}
                 <select name="special_{{ role }}">
                     <option value="">None</option>
                     {% for row in preview.accounts %}
-                    <option value="{{ row.name }}" {% if row.type in ("AR", "OCASSET", "OCLIAB") and row.name.lower() in label.lower().split() or row.name == label %}selected{% endif %}>{{ row.name }} ({{ row.type }})</option>
+                    <option value="{{ row.name }}" {% if row.name == default_name %}selected{% endif %}>{{ row.name }} ({{ row.type }})</option>
                     {% endfor %}
                 </select>
             </label>
             {% endfor %}
-            <label>Sales tax vendor
-                <select name="special_tax_vendor">
-                    <option value="">None</option>
-                    {% for row in preview.vendors %}
-                    <option value="{{ row.name }}">{{ row.name }}</option>
-                    {% endfor %}
-                </select>
-            </label>
         </div>
 
         <h3>Accounts ({{ preview.accounts|length }})</h3>
@@ -172,30 +164,7 @@
             </tbody>
         </table>
 
-        <h3>Tax items ({{ preview.tax_items|length }})</h3>
-        <table>
-            <thead><tr><th>QB tax item</th><th>Rate</th><th>Payable account</th><th>Link IBK tax as</th></tr></thead>
-            <tbody>
-                {% for row in preview.tax_items %}
-                <tr>
-                    <td>{{ row.name }}</td><td>{{ row.price }}</td><td>{{ row.account }}</td>
-                    <td>
-                        <select name="taxitem_{{ row.index }}">
-                            <option value="skip" {% if not row.suggestion_id %}selected{% endif %}>Skip</option>
-                            {% for tax in taxes %}<option value="tax:{{ tax.id }}" {% if row.suggestion_id == tax.id %}selected{% endif %}>{{ tax.name }} ({{ tax.rate_percent }}%)</option>{% endfor %}
-                        </select>
-                        <select name="taxrole_{{ row.index }}">
-                            <option value="">—</option>
-                            <option value="purchase" {% if row.role == "purchase" %}selected{% endif %}>Purchase</option>
-                            <option value="sales" {% if row.role == "sales" %}selected{% endif %}>Sales</option>
-                        </select>
-                    </td>
-                </tr>
-                {% endfor %}
-            </tbody>
-        </table>
-
-        <p><small>Sales tax codes found: {% for code in preview.tax_codes %}{{ code.CODE }} {% endfor %}| Classes found: {{ preview.classes|join(", ") or "none" }}</small></p>
+        <p><small>Classes found: {{ preview.classes|join(", ") or "none" }}</small></p>
         <p><small>Use Apply Import in the bar pinned at the bottom of the window.</small></p>
     </form>
 </article>
@@ -203,7 +172,7 @@
 
 <article>
     <h2>Export transactions to QuickBooks (.IIF)</h2>
-    <p><small>Generates a balanced IIF file for File &gt; Utilities &gt; Import in QuickBooks Desktop. Every account, vendor, customer, payment method, and tax item used must be linked below first. Importing the same file twice duplicates transactions in QuickBooks — IBK tracks what has been exported.</small></p>
+    <p><small>Generates a balanced IIF file for File &gt; Utilities &gt; Import in QuickBooks Desktop. Every account, vendor, customer, and payment method used must be linked below first, and the HST/GST account must be set on the import. Importing the same file twice duplicates transactions in QuickBooks — IBK tracks what has been exported.</small></p>
     <p><small>Choose a statement in the bar pinned at the bottom of the window, then Export IIF.</small></p>
     {% if exports %}
     <h3>Export history</h3>
@@ -232,11 +201,7 @@
                     <option value="vendor">Vendor</option>
                     <option value="customer">Customer</option>
                     <option value="payment_method">Payment method</option>
-                    <option value="deposit_type">Deposit type</option>
-                    <option value="tax">IBK tax (for tax items use role)</option>
-                    <option value="tax_item">Tax item (role: purchase/sales)</option>
                     <option value="special">Special account</option>
-                    <option value="tax_code">Sales tax code</option>
                 </select>
             </label>
             <label>IBK record
@@ -247,13 +212,11 @@
                     <optgroup label="Vendors">{% for v in vendors %}<option value="{{ v.id }}">{{ v.name }}</option>{% endfor %}</optgroup>
                     <optgroup label="Customers">{% for c in customers %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}</optgroup>
                     <optgroup label="Payment methods">{% for m in payment_methods %}<option value="{{ m.id }}">{{ m.name }}</option>{% endfor %}</optgroup>
-                    <optgroup label="Deposit types">{% for d in deposit_types %}<option value="{{ d.id }}">{{ d.name }}</option>{% endfor %}</optgroup>
-                    <optgroup label="Taxes">{% for t in taxes %}<option value="{{ t.id }}">{{ t.name }} ({{ t.rate_percent }}%)</option>{% endfor %}</optgroup>
                 </select>
             </label>
             <label>QuickBooks name <input name="qb_name" required maxlength="120"></label>
             <label>QB type / number <input name="qb_type" placeholder="EXP / 6900"><input name="qb_number"></label>
-            <label>Role (specials/tax items) <input name="role" placeholder="undeposited_funds / purchase"></label>
+            <label>Role (specials) <input name="role" placeholder="undeposited_funds / gst_hst_payable"></label>
         </div>
         <button type="submit" class="secondary outline">Save link</button>
     </form>

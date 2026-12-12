@@ -20,13 +20,11 @@ COLUMNS = [
     "Exp Acc",
     "Customer",
     "Payment Method",
-    "Deposit Type",
     "From Account",
     "Acc Type",
     "Amount",
     "Subtotal",
     "HST/GST",
-    "PST",
     "Currency",
     "Notes",
 ]
@@ -81,38 +79,22 @@ def format_amount(cents: int) -> str:
 
 
 def split_tax_amounts(
-    amount_cents: int, hst_gst_rate_e4: int | None, pst_rate_e4: int | None
-) -> tuple[int, int, int]:
-    """Penny-exact (subtotal, HST/GST, PST) in cents, signed like the amount.
+    amount_cents: int, hst_gst_rate_e4: int | None
+) -> tuple[int, int]:
+    """Penny-exact (subtotal, HST/GST) in cents, signed like the amount.
 
-    subtotal = total / (1 + hst + pst); taxes are the remainder. With both
-    taxes, HST/GST is rounded half-up and PST takes the rest, so the three
+    subtotal = total / (1 + hst); the tax is the remainder, so the two
     parts always sum exactly to the statement amount.
     """
     sign = -1 if amount_cents < 0 else 1
     total = abs(amount_cents)
     hst = Decimal(hst_gst_rate_e4 or 0) / Decimal(1_000_000)
-    pst = Decimal(pst_rate_e4 or 0) / Decimal(1_000_000)
     subtotal = int(
-        (Decimal(total) / (Decimal(1) + hst + pst)).quantize(
+        (Decimal(total) / (Decimal(1) + hst)).quantize(
             Decimal("1"), rounding=ROUND_HALF_UP
         )
     )
-    tax_total = total - subtotal
-    if hst == 0 and pst == 0:
-        hst_amount, pst_amount = 0, 0
-    elif pst == 0:
-        hst_amount, pst_amount = tax_total, 0
-    elif hst == 0:
-        hst_amount, pst_amount = 0, tax_total
-    else:
-        hst_amount = int(
-            (Decimal(tax_total) * hst / (hst + pst)).quantize(
-                Decimal("1"), rounding=ROUND_HALF_UP
-            )
-        )
-        pst_amount = tax_total - hst_amount
-    return sign * subtotal, sign * hst_amount, sign * pst_amount
+    return sign * subtotal, sign * (total - subtotal)
 
 
 def build_notes(row: sqlite3.Row) -> str:
@@ -134,6 +116,7 @@ def create_export(
     client_id: int,
     statement_id: int,
     date_format: str,
+    include_excluded: bool = False,
 ) -> ExportRecord:
     statement = get_statement(conn, client_id, statement_id)
     if statement.status not in _EXPORTABLE:
@@ -145,24 +128,22 @@ def create_export(
     rows = conn.execute(
         "SELECT t.txn_date, t.description, t.direction, t.amount_cents, t.txn_type, t.cheque_no, "
         "t.reference, t.payee, t.memo, v.name AS vendor_name, e.name AS expense_name, "
-        "c.name AS customer_name, pm.name AS payment_method_name, dt.name AS deposit_type_name, "
+        "c.name AS customer_name, pm.name AS payment_method_name, "
         "fa.name AS from_account_name, fa.last4 AS from_account_last4, "
-        "ht.rate_e4 AS hst_gst_rate_e4, pt.rate_e4 AS pst_rate_e4 "
+        "ht.rate_e4 AS hst_gst_rate_e4, t.excluded "
         "FROM transactions t "
         "LEFT JOIN vendors v ON v.id = t.vendor_id "
         "LEFT JOIN expense_accounts e ON e.id = t.expense_account_id "
         "LEFT JOIN customers c ON c.id = t.customer_id "
         "LEFT JOIN payment_methods pm ON pm.id = t.payment_method_id "
-        "LEFT JOIN deposit_types dt ON dt.id = t.deposit_type_id "
         "LEFT JOIN accounts fa ON fa.id = t.from_account_id "
         "LEFT JOIN taxes ht ON ht.id = t.hst_gst_tax_id "
-        "LEFT JOIN taxes pt ON pt.id = t.pst_tax_id "
         "WHERE t.statement_id = ? ORDER BY t.txn_date, t.id",
         (statement_id,),
     ).fetchall()
 
-    included = list(rows)
-    excluded_count = 0
+    included = [r for r in rows if include_excluded or not r["excluded"]]
+    excluded_count = len(rows) - len(included)
 
     if not included:
         raise ValidationError("This statement has no transactions to export.")
@@ -175,10 +156,10 @@ def create_export(
             account["account_type"], row["direction"], row["amount_cents"]
         )
         if row["txn_type"] == "payment":
-            subtotal_cents, hst_cents, pst_cents = split_tax_amounts(amount_cents, None, None)
+            subtotal_cents, hst_cents = split_tax_amounts(amount_cents, None)
         else:
-            subtotal_cents, hst_cents, pst_cents = split_tax_amounts(
-                amount_cents, row["hst_gst_rate_e4"], row["pst_rate_e4"]
+            subtotal_cents, hst_cents = split_tax_amounts(
+                amount_cents, row["hst_gst_rate_e4"]
             )
         from_account = ""
         if row["from_account_name"]:
@@ -193,13 +174,11 @@ def create_export(
                 row["expense_name"] or "",
                 row["customer_name"] or "",
                 row["payment_method_name"] or "",
-                row["deposit_type_name"] or "",
                 from_account,
                 account["account_type"],
                 format_amount(amount_cents),
                 format_amount(subtotal_cents),
                 format_amount(hst_cents),
-                format_amount(pst_cents),
                 account["currency"],
                 build_notes(row),
             ]

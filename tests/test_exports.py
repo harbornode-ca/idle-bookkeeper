@@ -96,7 +96,7 @@ def test_bank_export_signs_and_columns(conn, upload_dir, setup):
     client_id, vendor, office = setup
     statement_id = add_statement(conn, client_id, "Bank", [
         {"description": "AMZN MKTP", "amount": 2599, "vendor_id": vendor, "expense_id": office},
-        {"description": "PAYROLL", "direction": "credit", "amount": 500000, "txn_type": "deposit"},
+        {"description": "CUSTOMER PAYMENT", "direction": "credit", "amount": 500000, "txn_type": "receivable"},
         {"description": "REFUND IN", "direction": "credit", "amount": 500},
     ])
 
@@ -105,11 +105,11 @@ def test_bank_export_signs_and_columns(conn, upload_dir, setup):
     rows = read_csv(exports_service.export_path(upload_dir, record))
     assert rows[0] == exports_service.COLUMNS
     assert rows[1] == [
-        "2025-09-05", "Expense", "Amazon", "Office expenses", "", "", "", "",
-        "Bank", "-25.99", "-25.99", "0.00", "0.00", "CAD", "",
+        "2025-09-05", "Expense", "Amazon", "Office expenses", "", "", "",
+        "Bank", "-25.99", "-25.99", "0.00", "CAD", "",
     ]
-    assert rows[2][1] == "Deposit" and rows[2][8:11] == ["Bank", "5000.00", "5000.00"]
-    assert rows[3][1] == "Expense" and rows[3][9:12] == ["5.00", "5.00", "0.00"]
+    assert rows[2][1] == "Receivable" and rows[2][7:10] == ["Bank", "5000.00", "5000.00"]
+    assert rows[3][1] == "Expense" and rows[3][8:11] == ["5.00", "5.00", "0.00"]
     assert record.row_count == 3
     assert record.excluded_count == 0
     assert record.filename.startswith("sep-statement-export-")
@@ -129,10 +129,10 @@ def test_credit_export_signs(conn, upload_dir, setup):
     record = exports_service.create_export(conn, upload_dir, client_id, statement_id, "YYYY-MM-DD")
 
     rows = read_csv(exports_service.export_path(upload_dir, record))
-    assert rows[1][9] == "103.64"
-    assert rows[2][9] == "-25.99"
-    assert rows[3][1] == "Payment" and rows[3][9] == "-350.00"
-    assert all(row[8] == "Credit" for row in rows[1:])
+    assert rows[1][8] == "103.64"
+    assert rows[2][8] == "-25.99"
+    assert rows[3][1] == "Payment" and rows[3][8] == "-350.00"
+    assert all(row[7] == "Credit" for row in rows[1:])
 
 
 def test_date_format_and_notes_and_currency(conn, upload_dir, setup):
@@ -150,8 +150,8 @@ def test_date_format_and_notes_and_currency(conn, upload_dir, setup):
 
     rows = read_csv(exports_service.export_path(upload_dir, record))
     assert rows[1][0] == "24-03-2025"
-    assert rows[1][13] == "USD"
-    assert rows[1][14] == "Cheque 0019; INV 1062; 8.71 USA 1.450057405"
+    assert rows[1][11] == "USD"
+    assert rows[1][12] == "Cheque 0019; INV 1062; 8.71 USA 1.450057405"
 
 
 def test_unmatched_rows_export_with_blanks(conn, upload_dir, setup):
@@ -202,27 +202,21 @@ def test_signs_directly():
 
 def test_split_tax_amounts_directly():
     split = exports_service.split_tax_amounts
-    assert split(12000, 130000, 70000) == (10000, 1300, 700)
-    assert split(10000, 130000, 70000) == (8333, 1084, 583)
-    assert split(11300, 130000, None) == (10000, 1300, 0)
-    assert split(10700, None, 70000) == (10000, 0, 700)
-    assert split(2599, None, None) == (2599, 0, 0)
-    assert split(-10364, 130000, None) == (-9172, -1192, 0)
-    for amount, hst, pst in [
-        (9999, 130000, 99750), (1, 50000, 70000), (123456, 140000, 0),
-    ]:
-        parts = split(amount, hst, pst)
+    assert split(11300, 130000) == (10000, 1300)
+    assert split(2599, None) == (2599, 0)
+    assert split(-10364, 130000) == (-9172, -1192)
+    for amount, hst in [(9999, 130000), (1, 50000), (123456, 140000)]:
+        parts = split(amount, hst)
         assert sum(parts) == amount
 
 
 def test_export_includes_tax_split(conn, upload_dir, setup):
     client_id, vendor, office = setup
     hst_id = taxes_service.create_tax(conn, client_id, "hst_gst", "HST 13%", "13")
-    pst_id = taxes_service.create_tax(conn, client_id, "pst", "PST 7%", "7")
     statement_id = add_statement(conn, client_id, "Bank", [
         {
             "description": "SHOP WITH TAX", "amount": 12000,
-            "hst_tax_id": hst_id, "pst_tax_id": pst_id,
+            "hst_tax_id": hst_id,
         },
         {
             "description": "TAXED REFUND", "direction": "credit", "amount": 11300,
@@ -233,8 +227,8 @@ def test_export_includes_tax_split(conn, upload_dir, setup):
     record = exports_service.create_export(conn, upload_dir, client_id, statement_id, "YYYY-MM-DD")
 
     rows = read_csv(exports_service.export_path(upload_dir, record))
-    assert rows[1][9:14] == ["-120.00", "-100.00", "-13.00", "-7.00", "CAD"]
-    assert rows[2][9:13] == ["113.00", "100.00", "13.00", "0.00"]
+    assert rows[1][8:12] == ["-120.00", "-106.19", "-13.81", "CAD"]
+    assert rows[2][8:12] == ["113.00", "100.00", "13.00", "CAD"]
 
 
 def test_export_all_types_wide_columns(conn, upload_dir, setup):
@@ -247,11 +241,6 @@ def test_export_all_types_wide_columns(conn, upload_dir, setup):
         item.id
         for item in lists_service.list_items(conn, client_id, "payment_method")
         if item.name == "E-Transfer"
-    )
-    deposit_id = next(
-        item.id
-        for item in lists_service.list_items(conn, client_id, "deposit_type")
-        if item.name == "Payroll"
     )
     bank_account = clients_service.create_account(
         conn, client_id, "Savings", "Bank", "CAD", "1234"
@@ -267,26 +256,13 @@ def test_export_all_types_wide_columns(conn, upload_dir, setup):
             "txn_type": "payment", "from_account_id": bank_account,
         },
     ])
-    bank_statement = add_statement(conn, client_id, "Bank", [
-        {
-            "description": "PAYROLL", "direction": "credit", "amount": 300000,
-            "txn_type": "deposit", "deposit_type_id": deposit_id,
-        },
-    ])
-
     record = exports_service.create_export(conn, upload_dir, client_id, statement_id, "YYYY-MM-DD")
     rows = read_csv(exports_service.export_path(upload_dir, record))
     by_type = {row[1]: row for row in rows[1:]}
-    assert by_type["Receivable"][4:7] == ["Acme Customer", "E-Transfer", ""]
-    assert by_type["Receivable"][9] == "-500.00"
-    assert by_type["Payment"][7] == "Savings (1234)"
-    assert by_type["Payment"][9:13] == ["-200.00", "-200.00", "0.00", "0.00"]
-
-    record2 = exports_service.create_export(conn, upload_dir, client_id, bank_statement, "YYYY-MM-DD")
-    rows2 = read_csv(exports_service.export_path(upload_dir, record2))
-    assert rows2[1][1] == "Deposit"
-    assert rows2[1][6] == "Payroll"
-    assert rows2[1][9] == "3000.00"
+    assert by_type["Receivable"][4:6] == ["Acme Customer", "E-Transfer"]
+    assert by_type["Receivable"][8] == "-500.00"
+    assert by_type["Payment"][6] == "Savings (1234)"
+    assert by_type["Payment"][8:11] == ["-200.00", "-200.00", "0.00"]
 
 
 # --- routes ---
@@ -311,7 +287,7 @@ def test_export_route_downloads_csv_and_records_history(http):
     assert "sep-statement-export-1.csv" in response.headers["content-disposition"]
     rows = list(csv.reader(io.StringIO(response.text)))
     assert rows[0] == exports_service.COLUMNS
-    assert rows[1][9] == "-12.34"
+    assert rows[1][8] == "-12.34"
 
     review = http.get("/clients/1/statements/1/review").text
     assert "Export history" in review
@@ -337,3 +313,27 @@ def test_csv_export_works_without_quickbooks_links(conn, upload_dir, setup):
 
     rows = read_csv(exports_service.export_path(upload_dir, record))
     assert rows[1][2] == "Amazon" and rows[1][3] == "Office expenses"
+
+
+def test_csv_export_skips_excluded_unless_included(conn, upload_dir, setup):
+    client_id, vendor, office = setup
+    statement_id = add_statement(conn, client_id, "Bank", [
+        {"description": "KEPT SHOP", "amount": 1000, "vendor_id": vendor, "expense_id": office},
+        {"description": "EXCLUDED SHOP", "amount": 2000, "vendor_id": vendor, "expense_id": office},
+    ])
+    conn.execute(
+        "UPDATE transactions SET excluded = 1, exclude_reason = 'manual' "
+        "WHERE statement_id = ? AND description = 'EXCLUDED SHOP'",
+        (statement_id,),
+    )
+    conn.commit()
+
+    record = exports_service.create_export(conn, upload_dir, client_id, statement_id, "YYYY-MM-DD")
+    assert record.row_count == 1 and record.excluded_count == 1
+    rows = read_csv(exports_service.export_path(upload_dir, record))
+    assert [r[0] for r in rows[1:]] == ["2025-09-05"]
+
+    record = exports_service.create_export(
+        conn, upload_dir, client_id, statement_id, "YYYY-MM-DD", include_excluded=True
+    )
+    assert record.row_count == 2 and record.excluded_count == 0

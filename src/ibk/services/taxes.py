@@ -6,8 +6,8 @@ from decimal import Decimal, InvalidOperation
 
 from ibk.services.clients import NotFoundError, ValidationError, clean_name, get_client
 
-TAX_KINDS = ("hst_gst", "pst")
-KIND_LABELS = {"hst_gst": "HST/GST", "pst": "PST"}
+TAX_KINDS = ("hst_gst",)
+KIND_LABELS = {"hst_gst": "HST/GST"}
 
 
 @dataclass(frozen=True)
@@ -60,7 +60,7 @@ def parse_rate_percent(value: str) -> int:
 
 def clean_kind(kind: str) -> str:
     if kind not in TAX_KINDS:
-        raise ValidationError("Choose HST/GST or PST.")
+        raise ValidationError("Choose HST/GST.")
     return kind
 
 
