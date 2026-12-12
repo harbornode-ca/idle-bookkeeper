@@ -83,7 +83,7 @@ uv run pytest
 
 ## Docker
 
-Run with Docker Compose, using the image published to GitHub Container Registry (`ghcr.io/harbornode-ca/idle-bookkeeper`). The `compose.yaml` file in the repo root pins the image tag (`v0.2.2`); bump that tag when you move to a newer release.
+Run with Docker Compose, using the image published to GitHub Container Registry (`ghcr.io/harbornode-ca/idle-bookkeeper`). The `compose.yaml` file in the repo root pins the image tag (`v0.2.3`); bump that tag when you move to a newer release.
 
 Inside Docker, set `host = "0.0.0.0"` so the published port can reach the app, and point the database and uploads at `/data`:
 
@@ -104,7 +104,7 @@ Compose mounts `./config.toml` read-only at `/config/config.toml` and keeps the 
 The image is published by GitHub Actions when a `v*.*.*` or `rc-*` tag is pushed, so a new release needs a tag push to appear on GHCR. To build and run locally instead:
 
 ```bash
-docker build -t ibk:0.2.2 .
+docker build -t ibk:0.2.3 .
 docker run -d --name ibk \
   -p 127.0.0.1:8888:8888 \
   -v ./config.toml:/config/config.toml:ro \
