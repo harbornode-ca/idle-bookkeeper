@@ -183,7 +183,9 @@ td.actions form button {
     right: 0;
     bottom: 0;
     display: flex;
+    flex-wrap: nowrap;
     justify-content: flex-end;
+    align-items: center;
     gap: 0.5rem;
     padding: 0.75rem 1rem;
     background: var(--pico-background-color);
@@ -196,9 +198,14 @@ td.actions form button {
     margin: 0;
 }
 
-.sticky-actions button {
+.sticky-actions button,
+.sticky-actions a[role="button"] {
     width: auto;
     margin: 0;
+}
+
+.sticky-actions a[role="button"].go-export {
+    margin-right: auto;
 }
 
 main:has(.sticky-actions) {

@@ -118,5 +118,5 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="{{ url_for('static', path='js/dialogs.js') }}" defer></script>
+<script src="{{ url_for('static', path='js/dialogs.js') }}?v={{ version }}" defer></script>
 {% endblock %}

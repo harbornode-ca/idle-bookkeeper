@@ -34,6 +34,29 @@ class FakeEmbedder:
         return vectors
 
 
+class DictEmbedder:
+    """Maps substrings (first hit wins) to vectors, for controlled scores."""
+
+    model = "dict-embed"
+
+    def __init__(self, mapping):
+        self.mapping = mapping
+        self.calls = 0
+
+    def embed(self, texts):
+        self.calls += 1
+        vectors = []
+        for text in texts:
+            upper = text.upper()
+            vector = [0.0, 0.0, 0.0]
+            for needle, candidate in self.mapping:
+                if needle in upper:
+                    vector = candidate
+                    break
+            vectors.append(vector)
+        return vectors
+
+
 @pytest.fixture
 def conn(tmp_path):
     connection = connect(tmp_path / "ibk.db")
@@ -236,6 +259,113 @@ def test_embedding_guesses_vendor_and_expense(conn, client_id):
     assert txns[3]["vendor_id"] is None
 
 
+def test_embedding_floor_is_65_percent(conn, client_id):
+    assert matching.VENDOR_GUESS_FLOOR == 0.65
+    assert matching.EXPENSE_GUESS_FLOOR == 0.65
+    vendors_service.create_vendor(conn, client_id, "Amazon")
+    account_id = add_account(conn, client_id)
+    statement_id = add_statement(conn, client_id, account_id, [
+        {"description": "FUZZY MERCHANT"},
+    ])
+
+    # FUZZY vs Amazon scores 0.60 with FakeEmbedder: below the 0.65 floor.
+    match_statement(conn, statement_id, FakeEmbedder())
+
+    txn = get_txns(conn, statement_id)[0]
+    assert txn["vendor_id"] is None and txn["vendor_source"] == ""
+
+
+def test_embedding_uses_previous_matchings_as_references(conn, client_id):
+    beta = vendors_service.create_vendor(conn, client_id, "Beta")
+    office = expense_id(conn, client_id, "Office expenses")
+    account_id = add_account(conn, client_id)
+    first = add_statement(conn, client_id, account_id, [
+        {"description": "HISTORY SHOP 111"},
+    ])
+    first_txn = get_txns(conn, first)[0]
+    matching.assign_transaction(
+        conn, client_id, first, first_txn["id"], beta, office, True
+    )
+    second = add_statement(conn, client_id, account_id, [
+        {"description": "CURRENT SHOP 222"},
+    ])
+    embedder = DictEmbedder([
+        ("CURRENT", [1.0, 0.0, 0.0]),
+        ("HISTORY", [1.0, 0.0, 0.0]),
+        ("BETA", [0.0, 1.0, 0.0]),
+        ("OFFICE", [0.0, 0.0, 1.0]),
+    ])
+
+    match_statement(conn, second, embedder)
+
+    # The Beta name and Office expenses name score 0; only the previous
+    # manual matching (HISTORY SHOP) matches CURRENT SHOP, at 1.0.
+    txn = get_txns(conn, second)[0]
+    assert txn["vendor_id"] == beta and txn["vendor_source"] == "embedding"
+    assert txn["expense_account_id"] == office
+    assert txn["expense_source"] == "embedding"
+
+
+def test_manual_history_outweighs_stronger_name_match(conn, client_id):
+    alpha = vendors_service.create_vendor(conn, client_id, "Alpha")
+    vendors_service.create_vendor(conn, client_id, "Beta")
+    account_id = add_account(conn, client_id)
+    first = add_statement(conn, client_id, account_id, [
+        {"description": "MANUALHIST SHOP"},
+    ])
+    first_txn = get_txns(conn, first)[0]
+    matching.assign_transaction(
+        conn, client_id, first, first_txn["id"], alpha, None, True
+    )
+    second = add_statement(conn, client_id, account_id, [
+        {"description": "CURRENT SHOP"},
+    ])
+    embedder = DictEmbedder([
+        ("CURRENT", [1.0, 0.0, 0.0]),
+        ("MANUALHIST", [0.7071, 0.7071, 0.0]),
+        ("BETA", [1.0, 0.0, 0.0]),
+        ("ALPHA", [0.0, 1.0, 0.0]),
+    ])
+
+    match_statement(conn, second, embedder)
+
+    # Beta's name scores 1.0, Alpha's manual history scores ~0.71: the manual
+    # previous matching wins despite the weaker cosine.
+    txn = get_txns(conn, second)[0]
+    assert txn["vendor_id"] == alpha
+    assert txn["match_score"] == pytest.approx(0.7071, abs=1e-3)
+
+
+def test_history_references_split_manual_and_other(conn, client_id):
+    vendor = vendors_service.create_vendor(conn, client_id, "Alpha")
+    office = expense_id(conn, client_id, "Office expenses")
+    account_id = add_account(conn, client_id)
+    first = add_statement(conn, client_id, account_id, [
+        {"description": "MANUAL SHOP 1"},
+        {"description": "ALIAS SHOP 2"},
+    ])
+    first_txns = get_txns(conn, first)
+    matching.assign_transaction(
+        conn, client_id, first, first_txns[0]["id"], vendor, office, True
+    )
+    conn.execute(
+        "UPDATE transactions SET vendor_id = ?, expense_account_id = ?, "
+        "vendor_source = 'alias', expense_source = '' WHERE id = ?",
+        (vendor, office, first_txns[1]["id"]),
+    )
+    conn.commit()
+
+    history = matching._history_references(
+        conn, client_id, statement_id=999999,
+        vendor_ids={vendor}, expense_ids={office},
+    )
+
+    assert history["vendor_manual"][vendor] == ["MANUAL SHOP"]
+    assert history["vendor_other"][vendor] == ["ALIAS SHOP"]
+    assert history["expense_manual"][office] == ["MANUAL SHOP"]
+    assert history["expense_other"][office] == ["ALIAS SHOP"]
+
+
 def test_candidate_vectors_are_cached(conn, client_id):
     vendors_service.create_vendor(conn, client_id, "Amazon")
     account_id = add_account(conn, client_id)
@@ -408,3 +538,56 @@ def test_classify_refund_keywords():
         result = classify(account_type="Bank", direction="credit", description=text,
                           payee="", is_cheque=False, keywords=[])
         assert not result.excluded, text
+
+
+def test_classify_uses_client_return_keywords():
+    custom = classify(account_type="Bank", direction="credit", description="STORE CREDIT VOUCHER",
+                      payee="", is_cheque=False, keywords=[], return_keywords=["CREDIT VOUCHER"])
+    assert not custom.excluded
+    suppressed = classify(
+        account_type="Bank", direction="credit", description="STORE REFUND",
+        payee="", is_cheque=False, keywords=[], return_keywords=[],
+    )
+    assert suppressed.excluded and suppressed.reason == "deposit"
+
+
+def test_return_keywords_add_and_seed_suppression(conn, client_id):
+    keywords = [row["keyword"] for row in matching.list_return_keywords(conn, client_id)]
+    assert "REFUND" in keywords and "RETURN" in keywords
+
+    matching.add_return_keyword(conn, client_id, " credit voucher ")
+    assert "CREDIT VOUCHER" in [
+        row["keyword"] for row in matching.list_return_keywords(conn, client_id)
+    ]
+    with pytest.raises(ValidationError, match="already exists"):
+        matching.add_return_keyword(conn, client_id, "CREDIT VOUCHER")
+
+
+def test_removing_seed_keyword_only_affects_that_client(conn, client_id):
+    other_id = clients_service.create_client(conn, "Other Co")
+    pymt = next(
+        row for row in matching.list_keywords(conn, client_id) if row["keyword"] == "PYMT"
+    )
+
+    matching.remove_keyword(conn, client_id, pymt["id"])
+
+    assert "PYMT" not in [row["keyword"] for row in matching.list_keywords(conn, client_id)]
+    assert "PYMT" in [row["keyword"] for row in matching.list_keywords(conn, other_id)]
+
+    # Re-adding restores the seed for this client.
+    matching.add_keyword(conn, client_id, "PYMT")
+    assert "PYMT" in [row["keyword"] for row in matching.list_keywords(conn, client_id)]
+
+
+def test_custom_return_keyword_includes_bank_deposit_on_rematch(conn, client_id):
+    account_id = add_account(conn, client_id)
+    statement_id = add_statement(conn, client_id, account_id, [
+        {"description": "SHOP CREDIT VOUCHER", "direction": "credit", "amount": 1042},
+    ])
+    matching.add_return_keyword(conn, client_id, "CREDIT VOUCHER")
+
+    match_statement(conn, statement_id, None)
+
+    txn = get_txns(conn, statement_id)[0]
+    assert txn["excluded"] == 0
+    assert "possible refund" in txn["match_notes"]

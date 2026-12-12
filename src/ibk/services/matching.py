@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from ibk.config import Config
+from ibk.services import taxes as taxes_service
 from ibk.services import vendors as vendors_service
 from ibk.services.clients import NotFoundError, ValidationError, get_client
 from ibk.services.embeddings import EmbeddingClient, best_match, pack_vector, unpack_vector
@@ -13,10 +14,11 @@ from ibk.services.statements import get_statement
 
 Matcher = Callable[[sqlite3.Connection, int], None]
 
-VENDOR_GUESS_FLOOR = 0.55
+VENDOR_GUESS_FLOOR = 0.65
 VENDOR_CONFIDENT = 0.82
-EXPENSE_GUESS_FLOOR = 0.50
+EXPENSE_GUESS_FLOOR = 0.65
 EXPENSE_CONFIDENT = 0.75
+HISTORY_REFERENCE_LIMIT = 10
 
 _WHITESPACE = re.compile(r"\s+")
 
@@ -62,13 +64,15 @@ def classify(
     payee: str,
     is_cheque: bool,
     keywords: list[str],
+    return_keywords: list[str] | tuple[str, ...] | None = None,
 ) -> Classification:
     if is_cheque:
         return Classification(False, "")
     text = normalize_text(description or payee)
     keyword_hit = any(keyword and keyword in text for keyword in keywords)
 
-    refund_hit = any(word in text for word in REFUND_KEYWORDS)
+    effective_return_keywords = REFUND_KEYWORDS if return_keywords is None else return_keywords
+    refund_hit = any(word and word in text for word in effective_return_keywords)
 
     if account_type == "Credit":
         if direction == "credit":
@@ -85,43 +89,116 @@ def classify(
     return Classification(keyword_hit, "payment_keyword" if keyword_hit else "")
 
 
-def list_keywords(conn: sqlite3.Connection, client_id: int) -> list[sqlite3.Row]:
+_KEYWORD_TABLES = {"payment": "payment_keywords", "return": "return_keywords"}
+
+
+def _keyword_list(
+    conn: sqlite3.Connection, client_id: int, kind: str
+) -> list[sqlite3.Row]:
+    table = _KEYWORD_TABLES[kind]
     return conn.execute(
-        "SELECT id, client_id, keyword FROM payment_keywords "
-        "WHERE client_id IS NULL OR client_id = ? ORDER BY keyword",
-        (client_id,),
+        f"SELECT id, client_id, keyword FROM {table} "
+        "WHERE (client_id IS NULL OR client_id = ?) AND keyword NOT IN "
+        "(SELECT keyword FROM suppressed_keywords WHERE client_id = ? AND kind = ?) "
+        "ORDER BY keyword",
+        (client_id, client_id, kind),
     ).fetchall()
 
 
-def add_keyword(conn: sqlite3.Connection, client_id: int, keyword: str) -> int:
+def list_keywords(conn: sqlite3.Connection, client_id: int) -> list[sqlite3.Row]:
+    return _keyword_list(conn, client_id, "payment")
+
+
+def list_return_keywords(conn: sqlite3.Connection, client_id: int) -> list[sqlite3.Row]:
+    return _keyword_list(conn, client_id, "return")
+
+
+def _add_keyword(
+    conn: sqlite3.Connection, client_id: int, keyword: str, kind: str
+) -> int:
     get_client(conn, client_id)
     cleaned = normalize_text(keyword)
     if not cleaned:
         raise ValidationError("Keyword is required.")
     if len(cleaned) > 60:
         raise ValidationError("Keyword must be 60 characters or fewer.")
-    existing = conn.execute(
-        "SELECT 1 FROM payment_keywords WHERE client_id = ? AND keyword = ?",
-        (client_id, cleaned),
+    table = _KEYWORD_TABLES[kind]
+
+    suppressed = conn.execute(
+        "SELECT 1 FROM suppressed_keywords WHERE client_id = ? AND kind = ? AND keyword = ?",
+        (client_id, kind, cleaned),
     ).fetchone()
-    if existing is not None:
+    if suppressed is not None:
+        # Re-adding a removed seed restores it for this client.
+        existing_row = conn.execute(
+            f"SELECT id FROM {table} WHERE (client_id IS NULL OR client_id = ?) "
+            "AND keyword = ? ORDER BY client_id IS NOT NULL DESC",
+            (client_id, cleaned),
+        ).fetchone()
+        with conn:
+            conn.execute(
+                "DELETE FROM suppressed_keywords "
+                "WHERE client_id = ? AND kind = ? AND keyword = ?",
+                (client_id, kind, cleaned),
+            )
+            if existing_row is None:
+                cursor = conn.execute(
+                    f"INSERT INTO {table} (client_id, keyword) VALUES (?, ?)",
+                    (client_id, cleaned),
+                )
+                return cursor.lastrowid
+        return existing_row["id"]
+
+    active = [row["keyword"] for row in _keyword_list(conn, client_id, kind)]
+    if cleaned in active:
         raise ValidationError(f"Keyword '{cleaned}' already exists for this client.")
     with conn:
         cursor = conn.execute(
-            "INSERT INTO payment_keywords (client_id, keyword) VALUES (?, ?)",
+            f"INSERT INTO {table} (client_id, keyword) VALUES (?, ?)",
             (client_id, cleaned),
         )
     return cursor.lastrowid
 
 
-def remove_keyword(conn: sqlite3.Connection, client_id: int, keyword_id: int) -> None:
-    with conn:
-        cursor = conn.execute(
-            "DELETE FROM payment_keywords WHERE id = ? AND client_id = ?",
-            (keyword_id, client_id),
-        )
-    if cursor.rowcount == 0:
+def add_keyword(conn: sqlite3.Connection, client_id: int, keyword: str) -> int:
+    return _add_keyword(conn, client_id, keyword, "payment")
+
+
+def add_return_keyword(conn: sqlite3.Connection, client_id: int, keyword: str) -> int:
+    return _add_keyword(conn, client_id, keyword, "return")
+
+
+def _remove_keyword(
+    conn: sqlite3.Connection, client_id: int, keyword_id: int, kind: str
+) -> None:
+    table = _KEYWORD_TABLES[kind]
+    row = conn.execute(
+        f"SELECT id, client_id, keyword FROM {table} WHERE id = ?", (keyword_id,)
+    ).fetchone()
+    if row is None or (row["client_id"] is not None and row["client_id"] != client_id):
         raise NotFoundError("Keyword not found.")
+    with conn:
+        if row["client_id"] is None:
+            # Removing a global seed suppresses it for this client only.
+            conn.execute(
+                f"DELETE FROM {table} WHERE client_id = ? AND keyword = ?",
+                (client_id, row["keyword"]),
+            )
+            conn.execute(
+                "INSERT OR IGNORE INTO suppressed_keywords (client_id, kind, keyword) "
+                "VALUES (?, ?, ?)",
+                (client_id, kind, row["keyword"]),
+            )
+        else:
+            conn.execute(f"DELETE FROM {table} WHERE id = ?", (keyword_id,))
+
+
+def remove_keyword(conn: sqlite3.Connection, client_id: int, keyword_id: int) -> None:
+    _remove_keyword(conn, client_id, keyword_id, "payment")
+
+
+def remove_return_keyword(conn: sqlite3.Connection, client_id: int, keyword_id: int) -> None:
+    _remove_keyword(conn, client_id, keyword_id, "return")
 
 
 def review_counts(conn: sqlite3.Connection, statement_id: int) -> dict[str, int]:
@@ -176,6 +253,7 @@ def match_statement(
     client_id = statement.client_id
     account_type = _account_type(conn, statement_id)
     keywords = [row["keyword"] for row in list_keywords(conn, client_id)]
+    return_keywords = [row["keyword"] for row in list_return_keywords(conn, client_id)]
     vendors = vendors_service.list_vendors(conn, client_id)
     expense_accounts = _active_expense_accounts(conn, client_id)
     aliases_by_vendor = {
@@ -213,6 +291,7 @@ def match_statement(
                 payee=row["payee"],
                 is_cheque=is_cheque,
                 keywords=keywords,
+                return_keywords=return_keywords,
             )
             excluded, reason = result.excluded, result.reason
             if result.note:
@@ -253,7 +332,10 @@ def match_statement(
         )
 
     if embedder is not None:
-        _embed_pass(conn, cache, updates, rows, vendors, aliases_by_vendor, expense_accounts)
+        _embed_pass(
+            conn, cache, updates, rows, vendors, aliases_by_vendor, expense_accounts,
+            client_id, statement_id,
+        )
 
     with conn:
         conn.executemany(
@@ -267,37 +349,123 @@ def match_statement(
         )
 
 
-def _embed_pass(conn, cache, updates, rows, vendors, aliases_by_vendor, expense_accounts) -> None:
-    by_id = {row["id"]: row for row in rows}
-    vendor_candidates: list[tuple[int, list[float]]] = []
-    vendor_texts: list[tuple[int, str]] = []
-    for vendor in vendors:
-        vendor_texts.append((vendor.id, vendor.name))
-        for alias in aliases_by_vendor.get(vendor.id, []):
-            vendor_texts.append((vendor.id, alias))
-    vendor_vectors = cache.vectors("vendor", vendor_texts)
-    for vendor_id, text in vendor_texts:
-        vector = vendor_vectors.get((vendor_id, text))
-        if vector is not None:
-            vendor_candidates.append((vendor_id, vector))
+def _history_references(conn, client_id, statement_id, vendor_ids, expense_ids):
+    """Past transaction descriptions (other statements, any source) to use as
+    embedding references, split into manual and other buckets per vendor /
+    expense account. Manual matchings are preferred over all other candidates.
+    """
+    buckets: dict[str, dict[int, list[str]]] = {
+        "vendor_manual": {},
+        "vendor_other": {},
+        "expense_manual": {},
+        "expense_other": {},
+    }
+    rows = conn.execute(
+        "SELECT t.vendor_id, t.vendor_source, t.expense_account_id, t.expense_source, "
+        "t.description, t.payee FROM transactions t "
+        "JOIN statements s ON s.id = t.statement_id "
+        "WHERE s.client_id = ? AND t.statement_id != ? AND t.excluded = 0 "
+        "ORDER BY t.txn_date DESC, t.id DESC",
+        (client_id, statement_id),
+    ).fetchall()
+    for row in rows:
+        text = base_signature(row["description"], row["payee"]) or normalize_text(
+            row["description"] or row["payee"]
+        )
+        if not text:
+            continue
+        for ref_id, source, bucket_names, valid_ids in (
+            (row["vendor_id"], row["vendor_source"], ("vendor_manual", "vendor_other"), vendor_ids),
+            (
+                row["expense_account_id"],
+                row["expense_source"],
+                ("expense_manual", "expense_other"),
+                expense_ids,
+            ),
+        ):
+            if ref_id is None or ref_id not in valid_ids:
+                continue
+            bucket = buckets[bucket_names[0] if source == "manual" else bucket_names[1]]
+            texts = bucket.setdefault(ref_id, [])
+            if text not in texts and len(texts) < HISTORY_REFERENCE_LIMIT:
+                texts.append(text)
+    return buckets
 
-    expense_vectors = cache.vectors(
-        "expense_account", [(e["id"], e["name"]) for e in expense_accounts]
+
+def _candidates(cache, kind, texts):
+    vectors = cache.vectors(kind, texts)
+    return [
+        (ref_id, vectors[(ref_id, text)])
+        for ref_id, text in texts
+        if (ref_id, text) in vectors
+    ]
+
+
+def _best_over_floor(vector, tiers, floor):
+    """Best candidate at or over the floor. Earlier tiers win outright, so a
+    manual previous matching outweighs a stronger name/alias/other-history match."""
+    for tier in tiers:
+        best = best_match(vector, tier)
+        if best is not None and best[1] >= floor:
+            return best
+    return None
+
+
+def _embed_pass(
+    conn, cache, updates, rows, vendors, aliases_by_vendor, expense_accounts,
+    client_id, statement_id,
+) -> None:
+    by_id = {row["id"]: row for row in rows}
+    vendor_ids = {vendor.id for vendor in vendors}
+    expense_ids = {e["id"] for e in expense_accounts}
+    history = _history_references(conn, client_id, statement_id, vendor_ids, expense_ids)
+
+    vendor_manual_texts = [
+        (vendor_id, text)
+        for vendor_id, texts in history["vendor_manual"].items()
+        for text in texts
+    ]
+    vendor_other_texts: list[tuple[int, str]] = []
+    for vendor in vendors:
+        vendor_other_texts.append((vendor.id, vendor.name))
+        for alias in aliases_by_vendor.get(vendor.id, []):
+            vendor_other_texts.append((vendor.id, alias))
+    vendor_other_texts.extend(
+        (vendor_id, text)
+        for vendor_id, texts in history["vendor_other"].items()
+        for text in texts
     )
-    expense_candidates = [
-        (e["id"], expense_vectors[(e["id"], e["name"])])
-        for e in expense_accounts
-        if (e["id"], e["name"]) in expense_vectors
+    vendor_tiers = [
+        _candidates(cache, "vendor", vendor_manual_texts),
+        _candidates(cache, "vendor", vendor_other_texts),
+    ]
+
+    expense_manual_texts = [
+        (expense_id, text)
+        for expense_id, texts in history["expense_manual"].items()
+        for text in texts
+    ]
+    expense_other_names = [(e["id"], e["name"]) for e in expense_accounts]
+    expense_other_texts = expense_other_names + [
+        (expense_id, text)
+        for expense_id, texts in history["expense_other"].items()
+        for text in texts
+    ]
+    expense_tiers = [
+        _candidates(cache, "expense_account", expense_manual_texts),
+        _candidates(cache, "expense_account", expense_other_texts),
     ]
 
     needed = [u for u in updates if not u[6] and u[1] is None and u[3] != "manual"]
-    if needed and vendor_candidates:
+    if needed and any(vendor_tiers):
         texts = {u[0]: normalize_text(by_id[u[0]]["description"] or by_id[u[0]]["payee"]) for u in needed}
         vectors = cache.embed_texts(list(texts.values()))
         vectors_by_text = dict(zip(texts.values(), vectors, strict=True))
         for update in needed:
-            best = best_match(vectors_by_text[texts[update[0]]], vendor_candidates)
-            if best is not None and best[1] >= VENDOR_GUESS_FLOOR:
+            best = _best_over_floor(
+                vectors_by_text[texts[update[0]]], vendor_tiers, VENDOR_GUESS_FLOOR
+            )
+            if best is not None:
                 update[1], update[3], update[5] = best[0], "embedding", best[1]
                 if best[1] < VENDOR_CONFIDENT:
                     update[8] = (update[8] + "; " if update[8] else "") + "vendor guessed; verify"
@@ -305,7 +473,7 @@ def _embed_pass(conn, cache, updates, rows, vendors, aliases_by_vendor, expense_
     expense_needed = [
         u for u in updates if not u[6] and u[2] is None and u[4] != "manual"
     ]
-    if expense_needed and expense_candidates:
+    if expense_needed and any(expense_tiers):
         texts = {
             u[0]: normalize_text(by_id[u[0]]["description"] or by_id[u[0]]["payee"])
             for u in expense_needed
@@ -318,11 +486,33 @@ def _embed_pass(conn, cache, updates, rows, vendors, aliases_by_vendor, expense_
                 text = texts[update[0]]
                 if not text:
                     continue
-                best = best_match(by_text[text], expense_candidates)
-                if best is not None and best[1] >= EXPENSE_GUESS_FLOOR:
+                best = _best_over_floor(
+                    by_text[text], expense_tiers, EXPENSE_GUESS_FLOOR
+                )
+                if best is not None:
                     update[2], update[4] = best[0], "embedding"
                     if best[1] < EXPENSE_CONFIDENT:
                         update[8] = (update[8] + "; " if update[8] else "") + "expense account guessed; verify"
+
+
+_KEEP_TAX = object()
+
+
+def _check_tax(
+    conn: sqlite3.Connection,
+    client_id: int,
+    tax_id: int | None,
+    kind: str,
+    current_id: int | None,
+) -> None:
+    if tax_id is None or tax_id == current_id:
+        return
+    try:
+        tax = taxes_service.get_tax(conn, client_id, tax_id)  # type: ignore[arg-type]
+    except NotFoundError:
+        raise ValidationError("Choose an active tax for this client.")
+    if tax.kind != kind or tax.archived:
+        raise ValidationError("Choose an active tax for this client.")
 
 
 def assign_transaction(
@@ -333,6 +523,8 @@ def assign_transaction(
     vendor_id: int | None,
     expense_account_id: int | None,
     included: bool,
+    hst_gst_tax_id: int | None | object = _KEEP_TAX,
+    pst_tax_id: int | None | object = _KEEP_TAX,
 ) -> None:
     get_statement(conn, client_id, statement_id)
     row = conn.execute(
@@ -354,11 +546,21 @@ def assign_transaction(
         if expense is None or expense["archived"]:
             raise ValidationError("Choose an active expense account.")
 
+    resolved_hst_gst = (
+        row["hst_gst_tax_id"] if hst_gst_tax_id is _KEEP_TAX else hst_gst_tax_id
+    )
+    resolved_pst = row["pst_tax_id"] if pst_tax_id is _KEEP_TAX else pst_tax_id
+    _check_tax(
+        conn, client_id, resolved_hst_gst, "hst_gst", row["hst_gst_tax_id"]
+    )
+    _check_tax(conn, client_id, resolved_pst, "pst", row["pst_tax_id"])
+
     with conn:
         conn.execute(
             "UPDATE transactions SET vendor_id = ?, expense_account_id = ?, "
             "vendor_source = ?, expense_source = ?, match_score = NULL, excluded = ?, "
-            "exclude_reason = ?, match_notes = '' WHERE id = ?",
+            "exclude_reason = ?, match_notes = '', hst_gst_tax_id = ?, pst_tax_id = ? "
+            "WHERE id = ?",
             (
                 vendor_id,
                 expense_account_id,
@@ -366,6 +568,8 @@ def assign_transaction(
                 "manual" if expense_account_id is not None else "",
                 int(not included),
                 "manual" if not included else "manual_include",
+                resolved_hst_gst,
+                resolved_pst,
                 transaction_id,
             ),
         )

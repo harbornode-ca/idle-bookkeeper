@@ -11,6 +11,7 @@ from ibk.db import connect, migrate
 from ibk.services import clients as clients_service
 from ibk.services import exports as exports_service
 from ibk.services import statements as statements_service
+from ibk.services import taxes as taxes_service
 from ibk.services import vendors as vendors_service
 from ibk.services.clients import NotFoundError, ValidationError
 
@@ -65,14 +66,16 @@ def add_statement(conn, client_id, account_type, txns, currency="CAD"):
     for txn in txns:
         conn.execute(
             "INSERT INTO transactions (period_id, statement_id, txn_date, description, direction, "
-            "amount_cents, vendor_id, expense_account_id, excluded, cheque_no, reference, payee, memo) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "amount_cents, vendor_id, expense_account_id, excluded, cheque_no, reference, payee, memo, "
+            "hst_gst_tax_id, pst_tax_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 period_id, statement_id, txn.get("date", "2025-09-05"), txn["description"],
                 txn.get("direction", "debit"), txn.get("amount", 1000),
                 txn.get("vendor_id"), txn.get("expense_id"), txn.get("excluded", 0),
                 txn.get("cheque_no", ""), txn.get("reference", ""),
                 txn.get("payee", ""), txn.get("memo", ""),
+                txn.get("hst_tax_id"), txn.get("pst_tax_id"),
             ),
         )
     conn.commit()
@@ -95,9 +98,16 @@ def test_bank_export_signs_and_columns(conn, upload_dir, setup):
     record = exports_service.create_export(conn, upload_dir, client_id, statement_id, "YYYY-MM-DD")
 
     rows = read_csv(exports_service.export_path(upload_dir, record))
-    assert rows[0] == ["Date", "Vendor", "Exp Acc", "Acc Type", "Amount", "Currency", "Notes"]
-    assert rows[1] == ["2025-09-05", "Amazon", "Office expenses", "Bank", "25.99", "CAD", ""]
+    assert rows[0] == [
+        "Date", "Vendor", "Exp Acc", "Acc Type", "Amount",
+        "Subtotal", "HST/GST", "PST", "Currency", "Notes",
+    ]
+    assert rows[1] == [
+        "2025-09-05", "Amazon", "Office expenses", "Bank", "25.99",
+        "25.99", "0.00", "0.00", "CAD", "",
+    ]
     assert rows[2][3:5] == ["Bank", "-5.00"]
+    assert rows[2][5:8] == ["-5.00", "0.00", "0.00"]
     assert record.row_count == 2
     assert record.excluded_count == 1
     assert record.filename.startswith("sep-statement-export-")
@@ -136,8 +146,8 @@ def test_date_format_and_notes_and_currency(conn, upload_dir, setup):
 
     rows = read_csv(exports_service.export_path(upload_dir, record))
     assert rows[1][0] == "24-03-2025"
-    assert rows[1][5] == "USD"
-    assert rows[1][6] == "Cheque 0019; INV 1062; 8.71 USA 1.450057405"
+    assert rows[1][8] == "USD"
+    assert rows[1][9] == "Cheque 0019; INV 1062; 8.71 USA 1.450057405"
 
 
 def test_unmatched_rows_export_with_blanks(conn, upload_dir, setup):
@@ -184,6 +194,43 @@ def test_signs_directly():
     assert exports_service.export_amount_cents("Bank", "credit", 100) == -100
     assert exports_service.export_amount_cents("Credit", "debit", 100) == -100
     assert exports_service.export_amount_cents("Credit", "credit", 100) == 100
+
+
+def test_split_tax_amounts_directly():
+    split = exports_service.split_tax_amounts
+    assert split(12000, 130000, 70000) == (10000, 1300, 700)
+    assert split(10000, 130000, 70000) == (8333, 1084, 583)
+    assert split(11300, 130000, None) == (10000, 1300, 0)
+    assert split(10700, None, 70000) == (10000, 0, 700)
+    assert split(2599, None, None) == (2599, 0, 0)
+    assert split(-10364, 130000, None) == (-9172, -1192, 0)
+    for amount, hst, pst in [
+        (9999, 130000, 99750), (1, 50000, 70000), (123456, 140000, 0),
+    ]:
+        parts = split(amount, hst, pst)
+        assert sum(parts) == amount
+
+
+def test_export_includes_tax_split(conn, upload_dir, setup):
+    client_id, vendor, office = setup
+    hst_id = taxes_service.create_tax(conn, client_id, "hst_gst", "HST 13%", "13")
+    pst_id = taxes_service.create_tax(conn, client_id, "pst", "PST 7%", "7")
+    statement_id = add_statement(conn, client_id, "Bank", [
+        {
+            "description": "SHOP WITH TAX", "amount": 12000,
+            "hst_tax_id": hst_id, "pst_tax_id": pst_id,
+        },
+        {
+            "description": "TAXED REFUND", "direction": "credit", "amount": 11300,
+            "hst_tax_id": hst_id,
+        },
+    ])
+
+    record = exports_service.create_export(conn, upload_dir, client_id, statement_id, "YYYY-MM-DD")
+
+    rows = read_csv(exports_service.export_path(upload_dir, record))
+    assert rows[1][4:9] == ["120.00", "100.00", "13.00", "7.00", "CAD"]
+    assert rows[2][4:8] == ["-113.00", "-100.00", "-13.00", "0.00"]
 
 
 # --- routes ---

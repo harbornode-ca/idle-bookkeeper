@@ -155,26 +155,46 @@ def _render_review(
 
     statement = service.get_statement(conn, client_id, statement_id)
     counts = matching_service.review_counts(conn, statement_id)
+    transactions = matching_service.list_review_transactions(
+        conn, client_id, statement_id, view
+    )
     return templates.TemplateResponse(
         request,
         "statement_review.html",
         {
             "client": clients_service.get_client(conn, client_id),
             "statement": statement,
-            "transactions": matching_service.list_review_transactions(
-                conn, client_id, statement_id, view
-            ),
+            "transactions": transactions,
             "counts": counts,
             "view": view,
             "vendors": vendors_service.list_vendors(conn, client_id),
             "expense_accounts": clients_service.list_expense_accounts(conn, client_id),
-            "keywords": matching_service.list_keywords(conn, client_id),
+            "hst_gst_taxes": _tax_options(
+                conn, client_id, "hst_gst", transactions
+            ),
+            "pst_taxes": _tax_options(conn, client_id, "pst", transactions),
             "exports": exports_service.list_exports(conn, client_id, statement_id),
             "error": error,
             "status_labels": service.STATUS_LABELS,
         },
         status_code=status,
     )
+
+
+def _tax_options(conn, client_id, kind, transactions):
+    """Active taxes plus any archived tax already assigned to a shown row,
+    so an existing assignment is never lost on save."""
+    from ibk.services import taxes as taxes_service
+
+    options = taxes_service.list_taxes(conn, client_id, kind=kind)
+    known = {tax.id for tax in options}
+    column = "hst_gst_tax_id" if kind == "hst_gst" else "pst_tax_id"
+    for txn in transactions:
+        tax_id = txn[column]
+        if tax_id is not None and tax_id not in known:
+            options.append(taxes_service.get_tax(conn, client_id, tax_id))
+            known.add(tax_id)
+    return sorted(options, key=lambda tax: tax.name.lower())
 
 
 @router.get("/{statement_id}/review", response_class=HTMLResponse)
@@ -205,14 +225,16 @@ async def save_review_batch(
                 continue
             transaction_id = int(key[4:])
             current = conn.execute(
-                "SELECT vendor_id, expense_account_id FROM transactions "
-                "WHERE id = ? AND statement_id = ?",
+                "SELECT vendor_id, expense_account_id, hst_gst_tax_id, pst_tax_id "
+                "FROM transactions WHERE id = ? AND statement_id = ?",
                 (transaction_id, statement_id),
             ).fetchone()
             if current is None:
                 continue
             vendor_field = form.get(f"vendor_{transaction_id}")
             expense_field = form.get(f"expense_{transaction_id}")
+            hst_field = form.get(f"hst_gst_{transaction_id}")
+            pst_field = form.get(f"pst_{transaction_id}")
             vendor_id = (
                 current["vendor_id"]
                 if vendor_field is None
@@ -223,6 +245,16 @@ async def save_review_batch(
                 if expense_field is None
                 else _parse_optional_id(str(expense_field), "expense account")
             )
+            hst_tax_id = (
+                current["hst_gst_tax_id"]
+                if hst_field is None
+                else _parse_optional_id(str(hst_field), "HST/GST tax")
+            )
+            pst_tax_id = (
+                current["pst_tax_id"]
+                if pst_field is None
+                else _parse_optional_id(str(pst_field), "PST tax")
+            )
             matching_service.assign_transaction(
                 conn,
                 client_id,
@@ -231,6 +263,8 @@ async def save_review_batch(
                 vendor_id,
                 expense_id,
                 form.get(f"included_{transaction_id}") == "1",
+                hst_gst_tax_id=hst_tax_id,
+                pst_tax_id=pst_tax_id,
             )
     except ValidationError as exc:
         return _render_review(
@@ -256,43 +290,6 @@ def rematch_statement(
     conn: sqlite3.Connection = Depends(get_db),
 ) -> RedirectResponse:
     request.app.state.matcher(conn, statement_id)
-    return RedirectResponse(
-        f"/clients/{client_id}/statements/{statement_id}/review", status_code=303
-    )
-
-
-@router.post("/{statement_id}/keywords")
-def add_keyword(
-    request: Request,
-    client_id: int,
-    statement_id: int,
-    keyword: str = Form(""),
-    conn: sqlite3.Connection = Depends(get_db),
-) -> Response:
-    from ibk.services import matching as matching_service
-
-    try:
-        matching_service.add_keyword(conn, client_id, keyword)
-    except ValidationError as exc:
-        return _render_review(
-            request, conn, client_id, statement_id, error=str(exc), status=400
-        )
-    return RedirectResponse(
-        f"/clients/{client_id}/statements/{statement_id}/review", status_code=303
-    )
-
-
-@router.post("/{statement_id}/keywords/{keyword_id}/delete")
-def remove_keyword(
-    request: Request,
-    client_id: int,
-    statement_id: int,
-    keyword_id: int,
-    conn: sqlite3.Connection = Depends(get_db),
-) -> RedirectResponse:
-    from ibk.services import matching as matching_service
-
-    matching_service.remove_keyword(conn, client_id, keyword_id)
     return RedirectResponse(
         f"/clients/{client_id}/statements/{statement_id}/review", status_code=303
     )
@@ -400,6 +397,40 @@ def add_expense_from_review(
     return _review_redirect(client_id, statement_id, view, parsed_txn)
 
 
+@router.post("/{statement_id}/review/add-tax")
+def add_tax_from_review(
+    request: Request,
+    client_id: int,
+    statement_id: int,
+    txn_id: str = Form(""),
+    view: str = Form("all"),
+    kind: str = Form(""),
+    name: str = Form(""),
+    rate_percent: str = Form(""),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> Response:
+    from ibk.services import taxes as taxes_service
+
+    parsed_txn = _parse_optional_id(txn_id, "transaction")
+    try:
+        tax_id = taxes_service.create_tax(conn, client_id, kind, name, rate_percent)
+        if parsed_txn is not None:
+            _assign_new_entity(
+                request,
+                conn,
+                client_id,
+                statement_id,
+                parsed_txn,
+                hst_gst_tax_id=tax_id if kind == "hst_gst" else None,
+                pst_tax_id=tax_id if kind == "pst" else None,
+            )
+    except ValidationError as exc:
+        return _render_review(
+            request, conn, client_id, statement_id, view=view, error=str(exc), status=400
+        )
+    return _review_redirect(client_id, statement_id, view, parsed_txn)
+
+
 def _assign_new_entity(
     request: Request,
     conn: sqlite3.Connection,
@@ -408,12 +439,14 @@ def _assign_new_entity(
     transaction_id: int,
     vendor_id: int | None = None,
     expense_id: int | None = None,
+    hst_gst_tax_id: int | None = None,
+    pst_tax_id: int | None = None,
 ) -> None:
     from ibk.services import matching as matching_service
 
     current = conn.execute(
-        "SELECT vendor_id, expense_account_id FROM transactions "
-        "WHERE id = ? AND statement_id = ?",
+        "SELECT vendor_id, expense_account_id, hst_gst_tax_id, pst_tax_id "
+        "FROM transactions WHERE id = ? AND statement_id = ?",
         (transaction_id, statement_id),
     ).fetchone()
     if current is None:
@@ -426,6 +459,10 @@ def _assign_new_entity(
         vendor_id if vendor_id is not None else current["vendor_id"],
         expense_id if expense_id is not None else current["expense_account_id"],
         True,
+        hst_gst_tax_id=(
+            hst_gst_tax_id if hst_gst_tax_id is not None else current["hst_gst_tax_id"]
+        ),
+        pst_tax_id=pst_tax_id if pst_tax_id is not None else current["pst_tax_id"],
     )
     try:
         request.app.state.matcher(conn, statement_id)

@@ -4,7 +4,7 @@ IBK takes client bank statements and cheque images, matches each transaction to 
 
 ## Status
 
-Version 0.1.0 (release candidate `rc-0.1.0`). Milestones M1 to M9 are complete: the core app is finished. the foundation, clients with accounts and expense accounts, vendors with aliases, and statement uploads with a background job queue. The interface has been reworked: the main page lists clients with add, archive, and open actions, and each client has an overview with summary cards and the upload section. Accounts, expense accounts, and vendors each have a table with add, edit, and archive dialogs. Uploaded statements are read: digital PDFs from their text, scanned pages through the configured OCR model. Each statement is reconciled against its printed totals and balances; mismatches are marked Needs review. Cheques are read from scanned pages and standalone images (payee, date, amount in numerals and words, cheque number, memo); backs are ignored, duplicates of statement debits are removed, and uncertain readings are flagged. Extracted transactions are then matched: deposits and card payments are excluded by keyword rules, vendors by alias then embedding guesses, and expense accounts from vendor defaults then embeddings. Review each statement from its Review page to correct matches; corrections learn new vendor aliases. Export a statement to CSV from its review page: bank payments positive, credit purchases negative, excluded rows counted but left out, with dates in the configured format.
+Version 0.1.0 (release candidate `rc-0.1.0`). Milestones M1 to M9 are complete: the core app is finished. the foundation, clients with accounts and expense accounts, vendors with aliases, and statement uploads with a background job queue. The interface has been reworked: the main page lists clients with add, archive, and open actions, and each client has an overview with summary cards and the upload section. Accounts, expense accounts, and vendors each have a table with add, edit, and archive dialogs. Uploaded statements are read: digital PDFs from their text, scanned pages through the configured OCR model. Each statement is reconciled against its printed totals and balances; mismatches are marked Needs review. Cheques are read from scanned pages and standalone images (payee, date, amount in numerals and words, cheque number, memo); backs are ignored, duplicates of statement debits are removed, and uncertain readings are flagged. Extracted transactions are then matched: deposits and card payments are excluded by keyword rules, vendors by alias then embedding guesses, and expense accounts from vendor defaults then embeddings. Review each statement from its Review page to correct matches; corrections learn new vendor aliases. Each client has a Statement settings page (button beside View statements on the client overview) holding payment keywords, returns keywords, and the client's HST/GST and PST tax rates. Review rows can be assigned an HST/GST tax and a PST tax (None, an existing rate, or a new one added from the dropdown dialog), including deposit/refund and cheque rows. Export a statement to CSV from its review page: bank payments positive, credit purchases negative, excluded rows counted but left out, with dates in the configured format.
 
 To use the app:
 1. Open the main page and add a client.
@@ -19,14 +19,16 @@ To use the app:
 - AI OCR, including handwriting, through an OpenAI-compatible API.
 - Automatic detection of account type (`Bank` or `Credit`) and currency (default CAD), with per-statement overrides.
 - Matching of transactions to vendors and expense accounts by alias rules, then embeddings.
-- CSV export with columns `Date, Vendor, Exp Acc, Acc Type, Amount, Currency, Notes`.
+- CSV export with columns `Date, Vendor, Exp Acc, Acc Type, Amount, Subtotal, HST/GST, PST, Currency, Notes`.
 
 ## Export Rules
 
 - Bank payments export as positive amounts. Bank deposits are excluded.
 - Credit (credit card or line of credit) rows are multiplied by -1, so purchases are negative and refunds positive.
-- Card and line-of-credit payments are excluded as transfers, using keyword rules (for example `PYMT`, `PAYMENT`, `THANK YOU`) with a manual override.
+- Card and line-of-credit payments are excluded as transfers, using keyword rules (for example `PYMT`, `PAYMENT`, `THANK YOU`) with a manual override. Payment and returns keywords are managed per client on the Statement settings page; removing a seeded keyword removes it for that client only.
+- Bank deposits containing a returns keyword (seeded: `REFUND`, `RETURN`, `REIMBURS`, `REVERSAL`) are kept as possible refunds. Credit credits that match no payment keyword are treated as refunds automatically.
 - Amount and Currency are in the account's currency. The merchant's original amount, currency, and reference numbers go in Notes.
+- Taxes: Subtotal is `Amount / (1 + HST/GST% + PST%)` using the rates assigned on the review page (None = 0%). The tax total is `Amount - Subtotal`, split between HST/GST and PST in proportion to their rates and rounded to the nearest penny so Subtotal + HST/GST + PST always equals Amount. Tax columns carry the same sign as Amount.
 
 ## Requirements
 
@@ -78,7 +80,7 @@ uv run pytest
 
 ## Docker
 
-Run with Docker Compose, using the image published to GitHub Container Registry (`ghcr.io/harbornode-ca/idle-bookkeeper`). The `compose.yaml` file in the repo root pins the image tag (`v0.2.1`); bump that tag when you move to a newer release.
+Run with Docker Compose, using the image published to GitHub Container Registry (`ghcr.io/harbornode-ca/idle-bookkeeper`). The `compose.yaml` file in the repo root pins the image tag (`v0.2.2`); bump that tag when you move to a newer release.
 
 Inside Docker, set `host = "0.0.0.0"` so the published port can reach the app, and point the database and uploads at `/data`:
 
@@ -99,12 +101,12 @@ Compose mounts `./config.toml` read-only at `/config/config.toml` and keeps the 
 The image is published by GitHub Actions when a `v*.*.*` or `rc-*` tag is pushed, so a new release needs a tag push to appear on GHCR. To build and run locally instead:
 
 ```bash
-docker build -t ibk:0.2.1 .
+docker build -t ibk:0.2.2 .
 docker run -d --name ibk \
   -p 127.0.0.1:8888:8888 \
   -v ./config.toml:/config/config.toml:ro \
   -v ibk-data:/data \
-  ibk:0.2.1
+  ibk:0.2.2
 ```
 
 Without Docker, run `uv run ibk --config ./config.toml` and bind to `127.0.0.1` as in `config.example.toml`.

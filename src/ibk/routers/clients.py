@@ -8,7 +8,9 @@ from starlette.responses import Response
 
 from ibk.deps import get_db
 from ibk.services import clients as service
+from ibk.services import matching as matching_service
 from ibk.services import statements as statements_service
+from ibk.services import taxes as taxes_service
 from ibk.services import vendors as vendors_service
 from ibk.services.clients import ValidationError
 from ibk.templating import templates
@@ -148,6 +150,57 @@ def render_expense_accounts(
 
 def _expense_url(client_id: int, show_archived: str) -> str:
     base = f"/clients/{client_id}/expense-accounts"
+    return f"{base}?show_archived=1" if show_archived == "1" else base
+
+
+def render_statement_settings(
+    request: Request,
+    conn: sqlite3.Connection,
+    client_id: int,
+    *,
+    show_archived: bool = False,
+    error: str | None = None,
+    error_dialog: str | None = None,
+    payment_keyword_form: dict[str, str] | None = None,
+    return_keyword_form: dict[str, str] | None = None,
+    hst_add_form: dict[str, str] | None = None,
+    pst_add_form: dict[str, str] | None = None,
+    status: int = 200,
+) -> Response:
+    all_taxes = taxes_service.list_taxes(conn, client_id, include_archived=True)
+    return templates.TemplateResponse(
+        request,
+        "statement_settings.html",
+        {
+            "client": service.get_client(conn, client_id),
+            "payment_keywords": matching_service.list_keywords(conn, client_id),
+            "return_keywords": matching_service.list_return_keywords(conn, client_id),
+            "hst_gst_taxes": taxes_service.list_taxes(
+                conn, client_id, kind="hst_gst", include_archived=show_archived
+            ),
+            "pst_taxes": taxes_service.list_taxes(
+                conn, client_id, kind="pst", include_archived=show_archived
+            ),
+            "archived_hst_count": sum(
+                1 for tax in all_taxes if tax.kind == "hst_gst" and tax.archived
+            ),
+            "archived_pst_count": sum(
+                1 for tax in all_taxes if tax.kind == "pst" and tax.archived
+            ),
+            "show_archived": show_archived,
+            "error": error,
+            "error_dialog": error_dialog,
+            "payment_keyword_form": payment_keyword_form or {"keyword": ""},
+            "return_keyword_form": return_keyword_form or {"keyword": ""},
+            "hst_add_form": hst_add_form or {"name": "", "rate_percent": ""},
+            "pst_add_form": pst_add_form or {"name": "", "rate_percent": ""},
+        },
+        status_code=status,
+    )
+
+
+def _settings_url(client_id: int, show_archived: str = "") -> str:
+    base = f"/clients/{client_id}/statement-settings"
     return f"{base}?show_archived=1" if show_archived == "1" else base
 
 
@@ -443,3 +496,171 @@ def restore_expense_account(
             status=400,
         )
     return RedirectResponse(_expense_url(client_id, show_archived), status_code=303)
+
+
+@router.get("/{client_id}/statement-settings", response_class=HTMLResponse)
+def statement_settings_page(
+    request: Request,
+    client_id: int,
+    show_archived: bool = False,
+    conn: sqlite3.Connection = Depends(get_db),
+) -> Response:
+    return render_statement_settings(
+        request, conn, client_id, show_archived=show_archived
+    )
+
+
+@router.post("/{client_id}/statement-settings/payment-keywords")
+def add_payment_keyword_settings(
+    request: Request,
+    client_id: int,
+    keyword: str = Form(""),
+    show_archived: str = Form(""),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> Response:
+    try:
+        matching_service.add_keyword(conn, client_id, keyword)
+    except ValidationError as exc:
+        return render_statement_settings(
+            request,
+            conn,
+            client_id,
+            show_archived=show_archived == "1",
+            error=str(exc),
+            payment_keyword_form={"keyword": keyword},
+            status=400,
+        )
+    return RedirectResponse(_settings_url(client_id, show_archived), status_code=303)
+
+
+@router.post("/{client_id}/statement-settings/payment-keywords/{keyword_id}/delete")
+def remove_payment_keyword_settings(
+    client_id: int,
+    keyword_id: int,
+    show_archived: str = Form(""),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> RedirectResponse:
+    matching_service.remove_keyword(conn, client_id, keyword_id)
+    return RedirectResponse(_settings_url(client_id, show_archived), status_code=303)
+
+
+@router.post("/{client_id}/statement-settings/return-keywords")
+def add_return_keyword_settings(
+    request: Request,
+    client_id: int,
+    keyword: str = Form(""),
+    show_archived: str = Form(""),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> Response:
+    try:
+        matching_service.add_return_keyword(conn, client_id, keyword)
+    except ValidationError as exc:
+        return render_statement_settings(
+            request,
+            conn,
+            client_id,
+            show_archived=show_archived == "1",
+            error=str(exc),
+            return_keyword_form={"keyword": keyword},
+            status=400,
+        )
+    return RedirectResponse(_settings_url(client_id, show_archived), status_code=303)
+
+
+@router.post("/{client_id}/statement-settings/return-keywords/{keyword_id}/delete")
+def remove_return_keyword_settings(
+    client_id: int,
+    keyword_id: int,
+    show_archived: str = Form(""),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> RedirectResponse:
+    matching_service.remove_return_keyword(conn, client_id, keyword_id)
+    return RedirectResponse(_settings_url(client_id, show_archived), status_code=303)
+
+
+@router.post("/{client_id}/statement-settings/taxes")
+def create_tax_settings(
+    request: Request,
+    client_id: int,
+    kind: str = Form(""),
+    name: str = Form(""),
+    rate_percent: str = Form(""),
+    show_archived: str = Form(""),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> Response:
+    form_values = {"name": name, "rate_percent": rate_percent}
+    try:
+        taxes_service.create_tax(conn, client_id, kind, name, rate_percent)
+    except ValidationError as exc:
+        return render_statement_settings(
+            request,
+            conn,
+            client_id,
+            show_archived=show_archived == "1",
+            error=str(exc),
+            error_dialog=f"add-{kind.replace('_', '-')}-tax"
+            if kind in taxes_service.TAX_KINDS
+            else None,
+            hst_add_form=form_values if kind == "hst_gst" else None,
+            pst_add_form=form_values if kind == "pst" else None,
+            status=400,
+        )
+    return RedirectResponse(_settings_url(client_id, show_archived), status_code=303)
+
+
+@router.post("/{client_id}/statement-settings/taxes/{tax_id}")
+def update_tax_settings(
+    request: Request,
+    client_id: int,
+    tax_id: int,
+    name: str = Form(""),
+    rate_percent: str = Form(""),
+    show_archived: str = Form(""),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> Response:
+    try:
+        taxes_service.update_tax(conn, client_id, tax_id, name, rate_percent)
+    except ValidationError as exc:
+        return render_statement_settings(
+            request,
+            conn,
+            client_id,
+            show_archived=show_archived == "1",
+            error=str(exc),
+            error_dialog=f"edit-tax-{tax_id}",
+            status=400,
+        )
+    return RedirectResponse(_settings_url(client_id, show_archived), status_code=303)
+
+
+@router.post("/{client_id}/statement-settings/taxes/{tax_id}/archive")
+def archive_tax_settings(
+    client_id: int,
+    tax_id: int,
+    show_archived: str = Form(""),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> RedirectResponse:
+    taxes_service.set_tax_archived(conn, client_id, tax_id, True)
+    return RedirectResponse(_settings_url(client_id, show_archived), status_code=303)
+
+
+@router.post("/{client_id}/statement-settings/taxes/{tax_id}/restore")
+def restore_tax_settings(
+    request: Request,
+    client_id: int,
+    tax_id: int,
+    show_archived: str = Form(""),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> Response:
+    try:
+        taxes_service.set_tax_archived(conn, client_id, tax_id, False)
+    except ValidationError as exc:
+        return render_statement_settings(
+            request,
+            conn,
+            client_id,
+            show_archived=show_archived == "1",
+            error=str(exc),
+            status=400,
+        )
+    return RedirectResponse(_settings_url(client_id, show_archived), status_code=303)

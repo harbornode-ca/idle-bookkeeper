@@ -59,6 +59,24 @@
             </select>
         </p>
         <p class="txn-line txn-match-line">
+            <label><strong>HST/GST:</strong>
+                <select form="review-form" name="hst_gst_{{ txn.id }}" class="txn-select" data-current="{{ txn.hst_gst_tax_id or '' }}" {% if txn.excluded %}disabled{% endif %}>
+                    <option value="">None</option>
+                    {% for tax in hst_gst_taxes %}
+                    <option value="{{ tax.id }}" {% if tax.id == txn.hst_gst_tax_id %}selected{% endif %}>{{ tax.name }} ({{ tax.rate_percent }}%)</option>
+                    {% endfor %}
+                    <option value="__add_hst_gst__">+ Add HST/GST…</option>
+                </select>
+            </label>
+            <label><strong>PST:</strong>
+                <select form="review-form" name="pst_{{ txn.id }}" class="txn-select" data-current="{{ txn.pst_tax_id or '' }}" {% if txn.excluded %}disabled{% endif %}>
+                    <option value="">None</option>
+                    {% for tax in pst_taxes %}
+                    <option value="{{ tax.id }}" {% if tax.id == txn.pst_tax_id %}selected{% endif %}>{{ tax.name }} ({{ tax.rate_percent }}%)</option>
+                    {% endfor %}
+                    <option value="__add_pst__">+ Add PST…</option>
+                </select>
+            </label>
             <span>
                 <strong>Match:</strong>
                 {% if txn.excluded %}
@@ -88,6 +106,7 @@
 
 {% if transactions %}
 <div class="sticky-actions">
+    <a role="button" class="go-export secondary outline" href="#export">Go to export</a>
     <form method="post" action="/clients/{{ client.id }}/statements/{{ statement.id }}/rematch">
         <button type="submit" class="secondary outline">Rematch</button>
     </form>
@@ -95,7 +114,7 @@
 </div>
 {% endif %}
 
-<article>
+<article id="export">
     <h2>Export</h2>
     <p><small>Included transactions export to CSV. Excluded rows are left out. Unmatched included rows export with blank vendor or expense account.</small></p>
     <form method="post" action="/clients/{{ client.id }}/statements/{{ statement.id }}/export">
@@ -122,30 +141,6 @@
     {% endif %}
 </article>
 
-<article>
-    <h2>Payment keywords</h2>
-    <p><small>Transactions containing these words are treated as payments or transfers and excluded. Changes apply on Rematch.</small></p>
-    <ul>
-        {% for keyword in keywords %}
-        <li>
-            {{ keyword.keyword }}
-            {% if keyword.client_id %}
-            <form method="post" action="/clients/{{ client.id }}/statements/{{ statement.id }}/keywords/{{ keyword.id }}/delete" class="inline-form">
-                <button type="submit" class="link-button">remove</button>
-            </form>
-            {% endif %}
-        </li>
-        {% endfor %}
-    </ul>
-    <form method="post" action="/clients/{{ client.id }}/statements/{{ statement.id }}/keywords">
-        <div class="grid">
-            <label>New keyword for this client
-                <input name="keyword" maxlength="60">
-            </label>
-        </div>
-        <button type="submit" class="secondary outline">Add keyword</button>
-    </form>
-</article>
 <dialog id="add-vendor-dialog">
     <article>
         <header><strong>Add vendor</strong></header>
@@ -188,8 +183,50 @@
     </article>
 </dialog>
 
+<dialog id="add-hst-gst-dialog">
+    <article>
+        <header><strong>Add HST/GST tax</strong></header>
+        <form method="post" action="/clients/{{ client.id }}/statements/{{ statement.id }}/review/add-tax">
+            <input type="hidden" name="txn_id" value="">
+            <input type="hidden" name="view" value="{{ view }}">
+            <input type="hidden" name="kind" value="hst_gst">
+            <label>Name
+                <input name="name" required maxlength="120" autofocus>
+            </label>
+            <label>Rate percent
+                <input name="rate_percent" required inputmode="decimal" placeholder="13">
+            </label>
+            <footer class="dialog-actions">
+                <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
+                <button type="submit">Add HST/GST tax</button>
+            </footer>
+        </form>
+    </article>
+</dialog>
+
+<dialog id="add-pst-dialog">
+    <article>
+        <header><strong>Add PST tax</strong></header>
+        <form method="post" action="/clients/{{ client.id }}/statements/{{ statement.id }}/review/add-tax">
+            <input type="hidden" name="txn_id" value="">
+            <input type="hidden" name="view" value="{{ view }}">
+            <input type="hidden" name="kind" value="pst">
+            <label>Name
+                <input name="name" required maxlength="120" autofocus>
+            </label>
+            <label>Rate percent
+                <input name="rate_percent" required inputmode="decimal" placeholder="7">
+            </label>
+            <footer class="dialog-actions">
+                <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
+                <button type="submit">Add PST tax</button>
+            </footer>
+        </form>
+    </article>
+</dialog>
+
 {% endblock %}
 
 {% block scripts %}
-<script src="{{ url_for('static', path='js/review.js') }}" defer></script>
+<script src="{{ url_for('static', path='js/review.js') }}?v={{ version }}" defer></script>
 {% endblock %}

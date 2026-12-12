@@ -53,7 +53,10 @@
             <p class="card-count">{{ statement_counts.complete }}</p>
         </div>
     </div>
-    <footer><a role="button" href="/clients/{{ client.id }}/statements">View statements</a></footer>
+    <footer>
+        <a role="button" href="/clients/{{ client.id }}/statements">View statements</a>
+        <a role="button" class="secondary outline" href="/clients/{{ client.id }}/statement-settings">Statement settings</a>
+    </footer>
 </article>
 
 {% include "_upload_section.html" %}
@@ -83,6 +86,6 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="{{ url_for('static', path='js/upload.js') }}" defer></script>
-<script src="{{ url_for('static', path='js/dialogs.js') }}" defer></script>
+<script src="{{ url_for('static', path='js/upload.js') }}?v={{ version }}" defer></script>
+<script src="{{ url_for('static', path='js/dialogs.js') }}?v={{ version }}" defer></script>
 {% endblock %}

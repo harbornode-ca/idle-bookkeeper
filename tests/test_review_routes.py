@@ -132,18 +132,49 @@ def test_batch_save_auto_rematches_current_statement(tmp_path):
     assert calls == [1]
 
 
-def test_keyword_add_and_delete_via_review(http):
+def test_keyword_add_and_delete_via_statement_settings(http):
     response = http.post(
-        "/clients/1/statements/1/keywords",
+        "/clients/1/statement-settings/payment-keywords",
         data={"keyword": "CAN TIRE MC"},
         follow_redirects=False,
     )
 
     assert response.status_code == 303
-    assert "CAN TIRE MC" in http.get("/clients/1/statements/1/review").text
+    assert "CAN TIRE MC" in http.get("/clients/1/statement-settings").text
+    # Keywords no longer live on the review page.
+    assert "Payment keywords" not in http.get("/clients/1/statements/1/review").text
 
-    http.post("/clients/1/statements/1/keywords/7/delete", follow_redirects=False)
-    assert "CAN TIRE MC" not in http.get("/clients/1/statements/1/review").text
+    http.post("/clients/1/statement-settings/payment-keywords/7/delete", follow_redirects=False)
+    assert "CAN TIRE MC" not in http.get("/clients/1/statement-settings").text
+
+
+def test_statement_settings_button_beside_view_statements(http):
+    text = http.get("/clients/1").text
+
+    assert 'href="/clients/1/statement-settings">Statement settings</a>' in text
+    assert text.index("View statements") < text.index("Statement settings")
+
+
+def test_go_to_export_button_in_sticky_bar(http):
+    text = http.get("/clients/1/statements/1/review").text
+
+    assert 'class="go-export secondary outline" href="#export">Go to export</a>' in text
+    assert '<article id="export">' in text
+    assert text.index("Go to export") < text.index(">Rematch</button>")
+    # Static assets are version-stamped so browsers pick up CSS/JS changes.
+    assert "css/app.css?v=" in text
+    assert "js/review.js?v=" in text
+
+
+def test_include_toggle_js_targets_txn_item_rows():
+    from pathlib import Path
+
+    js = (
+        Path(__file__).resolve().parents[1] / "src" / "ibk" / "static" / "js" / "review.js"
+    ).read_text(encoding="utf-8")
+
+    assert 'closest(".txn-item")' in js
+    assert 'closest("tr")' not in js
 
 
 def test_review_for_missing_statement_is_not_found(http):
@@ -160,6 +191,8 @@ def test_excluded_rows_have_disabled_selections(http):
     # PAYROLL (txn 2) is excluded: its selects start disabled...
     assert 'name="vendor_2" class="txn-select" data-current="" disabled' in text
     assert 'name="expense_2" class="txn-select" data-current="" disabled' in text
+    assert 'name="hst_gst_2" class="txn-select" data-current="" disabled' in text
+    assert 'name="pst_2" class="txn-select" data-current="" disabled' in text
     # ...and the include toggle + JS hook are present to re-enable them.
     assert 'class="include-toggle"' in text
     assert "js/review.js" in text
@@ -221,5 +254,88 @@ def test_review_dropdowns_offer_add_options_and_dialogs(http):
 
     assert "__add_vendor__" in text
     assert "__add_expense__" in text
+    assert "__add_hst_gst__" in text
+    assert "__add_pst__" in text
     assert 'id="add-vendor-dialog"' in text
     assert 'id="add-expense-dialog"' in text
+    assert 'id="add-hst-gst-dialog"' in text
+    assert 'id="add-pst-dialog"' in text
+
+
+def _select_segment(text, name):
+    start = text.index(f'name="{name}"')
+    return text[start : text.index("</select>", start)]
+
+
+def test_tax_dropdowns_are_before_match_on_match_line(http):
+    http.post(
+        "/clients/1/statement-settings/taxes",
+        data={"kind": "hst_gst", "name": "HST 13%", "rate_percent": "13"},
+        follow_redirects=False,
+    )
+    http.post(
+        "/clients/1/statement-settings/taxes",
+        data={"kind": "pst", "name": "PST 7%", "rate_percent": "7"},
+        follow_redirects=False,
+    )
+
+    text = http.get("/clients/1/statements/1/review").text
+
+    assert "HST 13% (13%)" in _select_segment(text, "hst_gst_1")
+    assert "PST 7% (7%)" in _select_segment(text, "pst_1")
+    assert 'value="">None</option>' in _select_segment(text, "hst_gst_1")
+    hst_at = text.index('name="hst_gst_1"')
+    pst_at = text.index('name="pst_1"')
+    match_at = text.index("Match:</strong>")
+    assert hst_at < match_at and pst_at < match_at
+
+
+def test_batch_save_persists_taxes(http):
+    http.post(
+        "/clients/1/statement-settings/taxes",
+        data={"kind": "hst_gst", "name": "HST 13%", "rate_percent": "13"},
+        follow_redirects=False,
+    )
+    http.post(
+        "/clients/1/statement-settings/taxes",
+        data={"kind": "pst", "name": "PST 7%", "rate_percent": "7"},
+        follow_redirects=False,
+    )
+
+    response = http.post(
+        "/clients/1/statements/1/review",
+        data={
+            "view": "all",
+            "txn_1": "1",
+            "vendor_1": "",
+            "expense_1": "",
+            "hst_gst_1": "1",
+            "pst_1": "2",
+            "included_1": "1",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+
+    text = http.get("/clients/1/statements/1/review").text
+    assert "selected>HST 13% (13%)" in _select_segment(text, "hst_gst_1")
+    assert "selected>PST 7% (7%)" in _select_segment(text, "pst_1")
+
+
+def test_add_tax_from_dropdown_assigns_to_row(http):
+    response = http.post(
+        "/clients/1/statements/1/review/add-tax",
+        data={
+            "txn_id": "1",
+            "view": "all",
+            "kind": "pst",
+            "name": "PST 8%",
+            "rate_percent": "8",
+        },
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 303
+    assert response.headers["location"].endswith("#txn-1")
+    text = http.get("/clients/1/statements/1/review").text
+    assert "selected>PST 8% (8%)" in _select_segment(text, "pst_1")

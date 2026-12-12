@@ -1,0 +1,211 @@
+{% extends "base.html" %}
+
+{% block title %}Statement settings - {{ client.name }}{% endblock %}
+
+{% block content %}
+<p><a href="/">&larr; Clients</a> / <a href="/clients/{{ client.id }}">{{ client.name }}</a> / Statement settings</p>
+
+<h1>Statement settings</h1>
+
+{% if error and not error_dialog %}
+<p role="alert" class="error">{{ error }}</p>
+{% endif %}
+
+<p>
+    {% if show_archived %}
+    <a href="/clients/{{ client.id }}/statement-settings">Hide archived</a>
+    {% else %}
+    <a href="/clients/{{ client.id }}/statement-settings?show_archived=1">Show archived ({{ archived_hst_count + archived_pst_count }})</a>
+    {% endif %}
+</p>
+
+<article>
+    <h2>Payment keywords</h2>
+    <p><small>Transactions containing these words are treated as payments or transfers and excluded. Removing a seeded keyword removes it for this client only. Changes apply on Rematch.</small></p>
+    <ul>
+        {% for keyword in payment_keywords %}
+        <li>
+            {{ keyword.keyword }}
+            <form method="post" action="/clients/{{ client.id }}/statement-settings/payment-keywords/{{ keyword.id }}/delete" class="inline-form">
+                <input type="hidden" name="show_archived" value="{{ '1' if show_archived else '' }}">
+                <button type="submit" class="link-button">remove</button>
+            </form>
+        </li>
+        {% else %}
+        <li><small>No payment keywords.</small></li>
+        {% endfor %}
+    </ul>
+    <form method="post" action="/clients/{{ client.id }}/statement-settings/payment-keywords">
+        <input type="hidden" name="show_archived" value="{{ '1' if show_archived else '' }}">
+        <div class="grid">
+            <label>New keyword for this client
+                <input name="keyword" value="{{ payment_keyword_form.keyword }}" maxlength="60">
+            </label>
+        </div>
+        <button type="submit" class="secondary outline">Add keyword</button>
+    </form>
+</article>
+
+<article>
+    <h2>Returns keywords</h2>
+    <p><small>Bank deposits containing these words are kept as possible refunds instead of being excluded as deposits. On credit accounts, credits that are not payment keywords are still treated as refunds automatically. Removing a seeded keyword removes it for this client only. Changes apply on Rematch.</small></p>
+    <ul>
+        {% for keyword in return_keywords %}
+        <li>
+            {{ keyword.keyword }}
+            <form method="post" action="/clients/{{ client.id }}/statement-settings/return-keywords/{{ keyword.id }}/delete" class="inline-form">
+                <input type="hidden" name="show_archived" value="{{ '1' if show_archived else '' }}">
+                <button type="submit" class="link-button">remove</button>
+            </form>
+        </li>
+        {% else %}
+        <li><small>No returns keywords.</small></li>
+        {% endfor %}
+    </ul>
+    <form method="post" action="/clients/{{ client.id }}/statement-settings/return-keywords">
+        <input type="hidden" name="show_archived" value="{{ '1' if show_archived else '' }}">
+        <div class="grid">
+            <label>New keyword for this client
+                <input name="keyword" value="{{ return_keyword_form.keyword }}" maxlength="60">
+            </label>
+        </div>
+        <button type="submit" class="secondary outline">Add keyword</button>
+    </form>
+</article>
+
+<article>
+    <h2>HST/GST taxes</h2>
+    <p><small>Rates used to split an exported amount into Subtotal and HST/GST. Archiving a tax hides it from the review dropdowns but keeps existing assignments.</small></p>
+    <div class="add-account">
+        <button type="button" data-open-dialog="add-hst-gst-tax">Add HST/GST tax</button>
+    </div>
+    {% if hst_gst_taxes %}
+    <table>
+        <thead><tr><th>Name</th><th>Rate</th><th>Status</th><th class="actions"></th></tr></thead>
+        <tbody>
+            {% for tax in hst_gst_taxes %}
+            <tr>
+                <td>{{ tax.name }}</td>
+                <td>{{ tax.rate_percent }}%</td>
+                <td>{% if tax.archived %}Archived{% else %}Active{% endif %}</td>
+                <td class="actions">
+                    <form method="post" action="/clients/{{ client.id }}/statement-settings/taxes/{{ tax.id }}/{{ 'restore' if tax.archived else 'archive' }}">
+                        <input type="hidden" name="show_archived" value="{{ '1' if show_archived else '' }}">
+                        <button type="submit" class="secondary outline">{{ 'Restore' if tax.archived else 'Archive' }}</button>
+                    </form>
+                    <button type="button" class="outline" data-open-dialog="edit-tax-{{ tax.id }}">Edit</button>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+    <p>No HST/GST taxes yet. Use Add HST/GST tax to create one.</p>
+    {% endif %}
+</article>
+
+<article>
+    <h2>PST taxes</h2>
+    <p><small>Rates used to split an exported amount into Subtotal and PST. Archiving a tax hides it from the review dropdowns but keeps existing assignments.</small></p>
+    <div class="add-account">
+        <button type="button" data-open-dialog="add-pst-tax">Add PST tax</button>
+    </div>
+    {% if pst_taxes %}
+    <table>
+        <thead><tr><th>Name</th><th>Rate</th><th>Status</th><th class="actions"></th></tr></thead>
+        <tbody>
+            {% for tax in pst_taxes %}
+            <tr>
+                <td>{{ tax.name }}</td>
+                <td>{{ tax.rate_percent }}%</td>
+                <td>{% if tax.archived %}Archived{% else %}Active{% endif %}</td>
+                <td class="actions">
+                    <form method="post" action="/clients/{{ client.id }}/statement-settings/taxes/{{ tax.id }}/{{ 'restore' if tax.archived else 'archive' }}">
+                        <input type="hidden" name="show_archived" value="{{ '1' if show_archived else '' }}">
+                        <button type="submit" class="secondary outline">{{ 'Restore' if tax.archived else 'Archive' }}</button>
+                    </form>
+                    <button type="button" class="outline" data-open-dialog="edit-tax-{{ tax.id }}">Edit</button>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+    <p>No PST taxes yet. Use Add PST tax to create one.</p>
+    {% endif %}
+</article>
+
+<dialog id="add-hst-gst-tax" {% if error_dialog == "add-hst-gst-tax" %}open{% endif %}>
+    <article>
+        <header><strong>Add HST/GST tax</strong></header>
+        {% if error_dialog == "add-hst-gst-tax" and error %}
+        <p role="alert" class="error">{{ error }}</p>
+        {% endif %}
+        <form method="post" action="/clients/{{ client.id }}/statement-settings/taxes">
+            <input type="hidden" name="kind" value="hst_gst">
+            <input type="hidden" name="show_archived" value="{{ '1' if show_archived else '' }}">
+            <label>Name
+                <input name="name" value="{{ hst_add_form.name }}" required maxlength="120" autofocus>
+            </label>
+            <label>Rate percent
+                <input name="rate_percent" value="{{ hst_add_form.rate_percent }}" required inputmode="decimal" placeholder="13">
+            </label>
+            <footer class="dialog-actions">
+                <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
+                <button type="submit">Add tax</button>
+            </footer>
+        </form>
+    </article>
+</dialog>
+
+<dialog id="add-pst-tax" {% if error_dialog == "add-pst-tax" %}open{% endif %}>
+    <article>
+        <header><strong>Add PST tax</strong></header>
+        {% if error_dialog == "add-pst-tax" and error %}
+        <p role="alert" class="error">{{ error }}</p>
+        {% endif %}
+        <form method="post" action="/clients/{{ client.id }}/statement-settings/taxes">
+            <input type="hidden" name="kind" value="pst">
+            <input type="hidden" name="show_archived" value="{{ '1' if show_archived else '' }}">
+            <label>Name
+                <input name="name" value="{{ pst_add_form.name }}" required maxlength="120" autofocus>
+            </label>
+            <label>Rate percent
+                <input name="rate_percent" value="{{ pst_add_form.rate_percent }}" required inputmode="decimal" placeholder="7">
+            </label>
+            <footer class="dialog-actions">
+                <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
+                <button type="submit">Add tax</button>
+            </footer>
+        </form>
+    </article>
+</dialog>
+
+{% for tax in hst_gst_taxes + pst_taxes %}
+<dialog id="edit-tax-{{ tax.id }}" {% if error_dialog == "edit-tax-" ~ tax.id %}open{% endif %}>
+    <article>
+        <header><strong>Edit {% if tax.kind == "hst_gst" %}HST/GST{% else %}PST{% endif %} tax</strong></header>
+        {% if error_dialog == "edit-tax-" ~ tax.id and error %}
+        <p role="alert" class="error">{{ error }}</p>
+        {% endif %}
+        <form method="post" action="/clients/{{ client.id }}/statement-settings/taxes/{{ tax.id }}">
+            <input type="hidden" name="show_archived" value="{{ '1' if show_archived else '' }}">
+            <label>Name
+                <input name="name" value="{{ tax.name }}" required maxlength="120">
+            </label>
+            <label>Rate percent
+                <input name="rate_percent" value="{{ tax.rate_percent }}" required inputmode="decimal">
+            </label>
+            <footer class="dialog-actions">
+                <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
+                <button type="submit">Save tax</button>
+            </footer>
+        </form>
+    </article>
+</dialog>
+{% endfor %}
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', path='js/dialogs.js') }}?v={{ version }}" defer></script>
+{% endblock %}

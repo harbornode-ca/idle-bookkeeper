@@ -21,17 +21,18 @@
 
 - **Accounts** are per client: a bank or credit account with a name, type, currency (default CAD), and last 4 digits. Each statement belongs to one account.
 - **Acc Type** is `Bank` or `Credit` (credit card or line of credit). It comes from the account. Auto-detection is the default when a statement is uploaded, and the user can override it.
-- **Export rows:** bank payments and credit purchases/credits. Bank deposits and card/line-of-credit payments are excluded as transfers. Payments are matched by keyword rules (for example `PYMT`, `PAYMENT`, `THANK YOU`, `MONEY ACCOUNT`), with a manual override. A negative card row that matches no keyword is flagged for review, not dropped.
+- **Export rows:** bank payments and credit purchases/credits. Bank deposits and card/line-of-credit payments are excluded as transfers. Payments are matched by keyword rules (for example `PYMT`, `PAYMENT`, `THANK YOU`, `MONEY ACCOUNT`), with a manual override. A negative card row that matches no keyword is flagged for review, not dropped. Payment and returns keywords are per-client lists managed on the client's Statement settings page; removing a seeded keyword suppresses it for that client only. Bank deposits matching a returns keyword are kept as possible refunds; credit credits matching no payment keyword are treated as refunds automatically.
 - **Amount sign:** bank payments export positive. Credit rows are multiplied by -1, so purchases are negative and refunds positive.
 - **Amount and Currency** are in the account's currency, not the merchant's. The merchant's original amount and currency, plus auth#, ref#, and similar identifiers, go in **Notes**.
-- **CSV columns:** `Date, Vendor, Exp Acc, Acc Type, Amount, Currency, Notes`
+- **Taxes:** each transaction can carry an HST/GST tax and a PST tax from the client's per-client rate lists (managed on Statement settings; archived rates keep existing assignments). Export splits Amount into Subtotal (Amount / (1 + HST/GST% + PST%)) plus the remainder split between HST/GST and PST in proportion to their rates, penny-exact so the parts sum to Amount, with the sign of Amount.
+- **CSV columns:** `Date, Vendor, Exp Acc, Acc Type, Amount, Subtotal, HST/GST, PST, Currency, Notes`
 - **Date format** comes from `date-format` in `config.toml`: `YYYY-MM-DD` (default) or `DD-MM-YYYY`. Input date format is per client, auto-detected by default.
 - **Statement dates** are `dd/mm` with no year. The year is inferred from the statement date.
 - **Reconciliation:** parsed purchases and payments must match the statement summary totals. Mismatches are flagged, not exported.
 - **Expense accounts** are per client, seeded from CRA T2125 categories and editable.
 - **Currency** defaults to CAD. It's read from the document when present, and can be overridden per account or statement.
 - **Cheques** can be single or several per page, as standalone uploads or pages inside a statement PDF. Each cheque front becomes one transaction; backs are ignored. The amount in words is cross-checked against the numerals, and unreadable fields are flagged for review.
-- **Matching** precedence: manual assignment, then alias/name rules, then embedding guesses. Manual corrections learn the description as a vendor alias and are never overwritten by a rematch. Low-score guesses and possible refunds are flagged for review, not silently accepted.
+- **Matching** precedence: manual assignment, then alias/name rules, then embedding guesses. Embedding guesses (vendors and expense accounts) require at least 65% confidence; below that the field stays blank. Embedding candidates are vendor/expense names and aliases plus descriptions from previous matchings on other statements, with previous manual matchings taking precedence over any name/alias/other-history match at or over the floor. Manual corrections learn the description as a vendor alias and are never overwritten by a rematch. Low-score guesses and possible refunds are flagged for review, not silently accepted.
 - **Running the app:** `uv run ibk --config ./testing/config.toml`. Default host `127.0.0.1`, port `8888`.
 - Never commit real config files, uploads, or databases. `testing/` holds the test database and dev config.
 

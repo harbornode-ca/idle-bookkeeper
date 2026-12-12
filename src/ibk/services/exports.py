@@ -7,12 +7,24 @@ import sqlite3
 import uuid
 from dataclasses import dataclass
 from datetime import date
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 from ibk.services.clients import NotFoundError, ValidationError
 from ibk.services.statements import STATUS_EXPORTED, get_statement
 
-COLUMNS = ["Date", "Vendor", "Exp Acc", "Acc Type", "Amount", "Currency", "Notes"]
+COLUMNS = [
+    "Date",
+    "Vendor",
+    "Exp Acc",
+    "Acc Type",
+    "Amount",
+    "Subtotal",
+    "HST/GST",
+    "PST",
+    "Currency",
+    "Notes",
+]
 
 _EXPORTABLE = ("extracted", "needs_review", "exported")
 _FILENAME_SAFE = re.compile(r"[^A-Za-z0-9_-]+")
@@ -62,6 +74,41 @@ def format_amount(cents: int) -> str:
     return f"{sign}{cents // 100}.{cents % 100:02d}"
 
 
+def split_tax_amounts(
+    amount_cents: int, hst_gst_rate_e4: int | None, pst_rate_e4: int | None
+) -> tuple[int, int, int]:
+    """Penny-exact (subtotal, HST/GST, PST) in cents, signed like the amount.
+
+    subtotal = total / (1 + hst + pst); taxes are the remainder. With both
+    taxes, HST/GST is rounded half-up and PST takes the rest, so the three
+    parts always sum exactly to the statement amount.
+    """
+    sign = -1 if amount_cents < 0 else 1
+    total = abs(amount_cents)
+    hst = Decimal(hst_gst_rate_e4 or 0) / Decimal(1_000_000)
+    pst = Decimal(pst_rate_e4 or 0) / Decimal(1_000_000)
+    subtotal = int(
+        (Decimal(total) / (Decimal(1) + hst + pst)).quantize(
+            Decimal("1"), rounding=ROUND_HALF_UP
+        )
+    )
+    tax_total = total - subtotal
+    if hst == 0 and pst == 0:
+        hst_amount, pst_amount = 0, 0
+    elif pst == 0:
+        hst_amount, pst_amount = tax_total, 0
+    elif hst == 0:
+        hst_amount, pst_amount = 0, tax_total
+    else:
+        hst_amount = int(
+            (Decimal(tax_total) * hst / (hst + pst)).quantize(
+                Decimal("1"), rounding=ROUND_HALF_UP
+            )
+        )
+        pst_amount = tax_total - hst_amount
+    return sign * subtotal, sign * hst_amount, sign * pst_amount
+
+
 def build_notes(row: sqlite3.Row) -> str:
     parts: list[str] = []
     if row["cheque_no"]:
@@ -91,10 +138,13 @@ def create_export(
     ).fetchone()
     rows = conn.execute(
         "SELECT t.txn_date, t.description, t.direction, t.amount_cents, t.excluded, t.cheque_no, "
-        "t.reference, t.payee, t.memo, v.name AS vendor_name, e.name AS expense_name "
+        "t.reference, t.payee, t.memo, v.name AS vendor_name, e.name AS expense_name, "
+        "ht.rate_e4 AS hst_gst_rate_e4, pt.rate_e4 AS pst_rate_e4 "
         "FROM transactions t "
         "LEFT JOIN vendors v ON v.id = t.vendor_id "
         "LEFT JOIN expense_accounts e ON e.id = t.expense_account_id "
+        "LEFT JOIN taxes ht ON ht.id = t.hst_gst_tax_id "
+        "LEFT JOIN taxes pt ON pt.id = t.pst_tax_id "
         "WHERE t.statement_id = ? ORDER BY t.txn_date, t.id",
         (statement_id,),
     ).fetchall()
@@ -109,15 +159,22 @@ def create_export(
     writer = csv.writer(buffer, lineterminator="\n")
     writer.writerow(COLUMNS)
     for row in included:
+        amount_cents = export_amount_cents(
+            account["account_type"], row["direction"], row["amount_cents"]
+        )
+        subtotal_cents, hst_cents, pst_cents = split_tax_amounts(
+            amount_cents, row["hst_gst_rate_e4"], row["pst_rate_e4"]
+        )
         writer.writerow(
             [
                 format_date(date.fromisoformat(row["txn_date"]), date_format),
                 row["vendor_name"] or "",
                 row["expense_name"] or "",
                 account["account_type"],
-                format_amount(
-                    export_amount_cents(account["account_type"], row["direction"], row["amount_cents"])
-                ),
+                format_amount(amount_cents),
+                format_amount(subtotal_cents),
+                format_amount(hst_cents),
+                format_amount(pst_cents),
                 account["currency"],
                 build_notes(row),
             ]

@@ -1,6 +1,6 @@
 [project]
 name = "ibk"
-version = "0.2.1"
+version = "0.2.2"
 description = "IBK - Idle Bookkeeper: match bank statements and cheques to vendors and export to QuickBooks or CSV."
 readme = "README.md"
 requires-python = ">=3.11"
