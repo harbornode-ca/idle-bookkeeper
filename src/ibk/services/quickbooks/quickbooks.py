@@ -158,7 +158,24 @@ def delete_link(conn, client_id, link_id) -> None:
         raise NotFoundError("Link not found.")
 
 
-def imported_expense_accounts(conn, upload_dir: Path, client_id) -> list[dict]:
+ENTITY_LINK_KINDS = {
+    "expense_account": ("expense_accounts", "Expense account", "expense account"),
+    "account": ("accounts", "Account", "account"),
+    "vendor": ("vendors", "Vendor", "vendor"),
+    "customer": ("customers", "Customer", "customer"),
+}
+
+
+def _imported_rows(doc, kind):
+    if kind == "vendor":
+        return doc.sections.get("VEND", [])
+    if kind == "customer":
+        return doc.sections.get("CUST", [])
+    types = ("EXP", "COGS") if kind == "expense_account" else ("BANK", "CCARD")
+    return [r for r in doc.sections.get("ACCNT", []) if r.get("ACCNTTYPE") in types]
+
+
+def imported_entities(conn, upload_dir: Path, client_id, kind: str) -> list[dict]:
     get_client(conn, client_id)
     found: dict[str, dict] = {}
     for batch in list_imports(conn, client_id):
@@ -166,9 +183,9 @@ def imported_expense_accounts(conn, upload_dir: Path, client_id) -> list[dict]:
         if not path.exists():
             continue
         doc = parse_iif(path.read_bytes())
-        for r in doc.sections.get("ACCNT", []):
+        for r in _imported_rows(doc, kind):
             name = (r.get("NAME") or "").strip()
-            if r.get("ACCNTTYPE") not in ("EXP", "COGS") or not name:
+            if not name:
                 continue
             if r.get("HIDDEN") == "Y" or (r.get("DELCOUNT") and r.get("DELCOUNT") != "0"):
                 continue
@@ -181,55 +198,107 @@ def imported_expense_accounts(conn, upload_dir: Path, client_id) -> list[dict]:
                     "number": r.get("ACCNUM", ""),
                 },
             )
-    return sorted(found.values(), key=lambda account: account["name"].lower())
+    return sorted(found.values(), key=lambda entity: entity["name"].lower())
 
 
-def expense_account_links(conn, client_id) -> dict[int, str]:
+def entity_links(conn, client_id, kind: str) -> dict[int, str]:
     rows = conn.execute(
         "SELECT entity_id, qb_name FROM qb_links WHERE client_id = ? "
-        "AND entity_kind = 'expense_account' AND role = '' AND entity_id IS NOT NULL",
-        (client_id,),
+        "AND entity_kind = ? AND role = '' AND entity_id IS NOT NULL",
+        (client_id, kind),
     ).fetchall()
     return {row["entity_id"]: row["qb_name"] for row in rows}
 
 
-def check_expense_account_link(conn, upload_dir: Path, client_id, expense_account_id, qb_name) -> None:
+def link_view(conn, upload_dir: Path, client_id, kind: str, entity_ids) -> dict:
+    names = [e["name"] for e in imported_entities(conn, upload_dir, client_id, kind)]
+    links = entity_links(conn, client_id, kind)
+    lowered = {n.lower() for n in names}
+    options = {}
+    for entity_id in entity_ids:
+        current = links.get(entity_id)
+        choices = list(names)
+        if current and current.lower() not in lowered:
+            choices.append(current)
+        options[entity_id] = sorted(choices, key=str.lower)
+    return {"links": links, "options": options, "imported": bool(names)}
+
+
+def check_entity_link(conn, upload_dir: Path, client_id, kind: str, entity_id, qb_name) -> None:
     qb_name = (qb_name or "").strip()
     if not qb_name:
         return
-    current = find_link(conn, client_id, "expense_account", expense_account_id)
+    label = ENTITY_LINK_KINDS[kind][2]
+    current = find_link(conn, client_id, kind, entity_id)
     if current is not None and current["qb_name"].lower() == qb_name.lower():
         return
-    imported = {a["name"].lower() for a in imported_expense_accounts(conn, upload_dir, client_id)}
+    imported = {e["name"].lower() for e in imported_entities(conn, upload_dir, client_id, kind)}
     if qb_name.lower() not in imported:
-        raise ValidationError("Choose a QuickBooks expense account from the imported lists.")
+        raise ValidationError(f"Choose a QuickBooks {label} from the imported lists.")
     taken = conn.execute(
-        "SELECT entity_id FROM qb_links WHERE client_id = ? AND entity_kind = 'expense_account' "
+        "SELECT entity_id FROM qb_links WHERE client_id = ? AND entity_kind = ? "
         "AND role = '' AND qb_name = ? COLLATE NOCASE",
-        (client_id, qb_name),
+        (client_id, kind, qb_name),
     ).fetchone()
-    if taken is not None and taken["entity_id"] != expense_account_id:
-        raise ValidationError(f"'{qb_name}' is already linked to a different expense account.")
+    if taken is not None and taken["entity_id"] != entity_id:
+        raise ValidationError(f"'{qb_name}' is already linked to a different {label}.")
 
 
-def set_expense_account_link(conn, upload_dir: Path, client_id, expense_account_id, qb_name) -> None:
-    check_expense_account_link(conn, upload_dir, client_id, expense_account_id, qb_name)
+def set_entity_link(conn, upload_dir: Path, client_id, kind: str, entity_id, qb_name) -> None:
+    check_entity_link(conn, upload_dir, client_id, kind, entity_id, qb_name)
     qb_name = (qb_name or "").strip()
-    current = find_link(conn, client_id, "expense_account", expense_account_id)
+    current = find_link(conn, client_id, kind, entity_id)
     if not qb_name:
         if current is not None:
             delete_link(conn, client_id, current["id"])
         return
     if current is not None and current["qb_name"].lower() == qb_name.lower():
         return
-    account = next(
-        a for a in imported_expense_accounts(conn, upload_dir, client_id)
-        if a["name"].lower() == qb_name.lower()
+    entity = next(
+        e for e in imported_entities(conn, upload_dir, client_id, kind)
+        if e["name"].lower() == qb_name.lower()
     )
     upsert_link(
-        conn, client_id, "expense_account", expense_account_id,
-        account["name"], account["refnum"], account["type"], account["number"],
+        conn, client_id, kind, entity_id,
+        entity["name"], entity["refnum"], entity["type"], entity["number"],
     )
+
+
+def unlinked_entities(conn, client_id, statement_id) -> list[dict]:
+    statement = conn.execute(
+        "SELECT account_id FROM statements WHERE id = ? AND client_id = ?",
+        (statement_id, client_id),
+    ).fetchone()
+    if statement is None:
+        return []
+    needed = [("account", statement["account_id"])]
+    rows = conn.execute(
+        "SELECT txn_type, vendor_id, expense_account_id, customer_id, from_account_id "
+        "FROM transactions WHERE statement_id = ?",
+        (statement_id,),
+    ).fetchall()
+    for row in rows:
+        if row["txn_type"] == "expense":
+            needed.append(("vendor", row["vendor_id"]))
+            needed.append(("expense_account", row["expense_account_id"]))
+        elif row["txn_type"] == "receivable":
+            needed.append(("customer", row["customer_id"]))
+        elif row["txn_type"] == "payment":
+            needed.append(("account", row["from_account_id"]))
+    missing, seen = [], set()
+    for kind, entity_id in needed:
+        if entity_id is None or (kind, entity_id) in seen:
+            continue
+        seen.add((kind, entity_id))
+        if find_link(conn, client_id, kind, entity_id) is not None:
+            continue
+        table, label, _ = ENTITY_LINK_KINDS[kind]
+        row = conn.execute(
+            f"SELECT name FROM {table} WHERE id = ? AND client_id = ?", (entity_id, client_id)
+        ).fetchone()
+        if row is not None:
+            missing.append({"kind": kind, "label": label, "name": row["name"], "id": entity_id})
+    return sorted(missing, key=lambda m: (m["label"], m["name"].lower()))
 
 
 def store_import(conn, upload_dir: Path, client_id: int, filename: str, data: bytes) -> int:

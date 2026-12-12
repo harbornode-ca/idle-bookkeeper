@@ -10,6 +10,7 @@ from ibk.deps import get_db
 from ibk.services import clients as clients_service
 from ibk.services import vendors as service
 from ibk.services.clients import ValidationError
+from ibk.services.quickbooks import quickbooks as qb
 from ibk.templating import templates
 
 router = APIRouter(prefix="/clients/{client_id}/vendors")
@@ -36,12 +37,16 @@ def _render_list(
     status: int = 200,
 ) -> Response:
     client = clients_service.get_client(conn, client_id)
+    vendors = service.list_vendors(conn, client_id, include_archived=show_archived)
+    qb_view = qb.link_view(
+        conn, request.app.state.config.upload_dir, client_id, "vendor", [v.id for v in vendors]
+    )
     return templates.TemplateResponse(
         request,
         "vendors_list.html",
         {
             "client": client,
-            "vendors": service.list_vendors(conn, client_id, include_archived=show_archived),
+            "vendors": vendors,
             "expense_accounts": clients_service.list_expense_accounts(
                 conn, client_id, include_archived=True
             ),
@@ -50,6 +55,9 @@ def _render_list(
             "add_form": form or {"name": "", "default_expense_account_id": ""},
             "error": error,
             "error_dialog": error_dialog,
+            "qb_links": qb_view["links"],
+            "qb_options": qb_view["options"],
+            "qb_imported": qb_view["imported"],
         },
         status_code=status,
     )
@@ -141,10 +149,13 @@ def update_vendor(
     vendor_id: int,
     name: str = Form(""),
     default_expense_account_id: str = Form(""),
+    qb_name: str = Form(""),
     show_archived: str = Form(""),
     conn: sqlite3.Connection = Depends(get_db),
 ) -> Response:
+    upload_dir = request.app.state.config.upload_dir
     try:
+        qb.check_entity_link(conn, upload_dir, client_id, "vendor", vendor_id, qb_name)
         service.update_vendor(
             conn,
             client_id,
@@ -152,6 +163,7 @@ def update_vendor(
             name,
             _parse_expense_id(default_expense_account_id),
         )
+        qb.set_entity_link(conn, upload_dir, client_id, "vendor", vendor_id, qb_name)
     except ValidationError as exc:
         return _render_list(
             request,

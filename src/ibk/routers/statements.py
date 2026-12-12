@@ -204,6 +204,7 @@ def _render_review(
             "pst_taxes": _tax_options(conn, client_id, "pst", transactions),
             "exports": exports_service.list_exports(conn, client_id, statement_id),
             "qb_exports": qb_service.list_qb_exports(conn, client_id, statement_id),
+            "qb_unlinked": qb_service.unlinked_entities(conn, client_id, statement_id),
             "error": error,
             "status_labels": service.STATUS_LABELS,
         },

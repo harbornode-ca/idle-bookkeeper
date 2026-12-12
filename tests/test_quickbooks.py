@@ -324,20 +324,20 @@ def test_expense_account_link_set_change_and_clear(conn, client_id, tmp_path):
     first = clients_service.create_expense_account(conn, client_id, "Supplies")
     second = clients_service.create_expense_account(conn, client_id, "Office")
 
-    assert [a["name"] for a in qb.imported_expense_accounts(conn, tmp_path, client_id)] == [
+    assert [a["name"] for a in qb.imported_entities(conn, tmp_path, client_id, "expense_account")] == [
         "Office Supplies New"
     ]
 
-    qb.set_expense_account_link(conn, tmp_path, client_id, first, "Office Supplies New")
-    assert qb.expense_account_links(conn, client_id) == {first: "Office Supplies New"}
+    qb.set_entity_link(conn, tmp_path, client_id, "expense_account", first, "Office Supplies New")
+    assert qb.entity_links(conn, client_id, "expense_account") == {first: "Office Supplies New"}
     link = qb.find_link(conn, client_id, "expense_account", first)
     assert (link["qb_refnum"], link["qb_type"], link["qb_number"]) == ("36", "EXP", "6790")
 
     with pytest.raises(ValidationError, match="already linked"):
-        qb.set_expense_account_link(conn, tmp_path, client_id, second, "office supplies new")
+        qb.set_entity_link(conn, tmp_path, client_id, "expense_account", second, "office supplies new")
 
-    qb.set_expense_account_link(conn, tmp_path, client_id, first, "")
-    assert qb.expense_account_links(conn, client_id) == {}
+    qb.set_entity_link(conn, tmp_path, client_id, "expense_account", first, "")
+    assert qb.entity_links(conn, client_id, "expense_account") == {}
 
 
 def test_expense_account_link_rejects_names_not_in_imports(conn, client_id, tmp_path):
@@ -345,8 +345,8 @@ def test_expense_account_link_rejects_names_not_in_imports(conn, client_id, tmp_
     qb.store_import(conn, tmp_path, client_id, "qb.iif", FIXTURE.read_bytes())
 
     with pytest.raises(ValidationError, match="imported lists"):
-        qb.set_expense_account_link(conn, tmp_path, client_id, expense, "Made Up Account")
-    assert qb.expense_account_links(conn, client_id) == {}
+        qb.set_entity_link(conn, tmp_path, client_id, "expense_account", expense, "Made Up Account")
+    assert qb.entity_links(conn, client_id, "expense_account") == {}
 
 
 def test_expense_account_link_ignores_non_expense_accounts(conn, client_id, tmp_path):
@@ -354,4 +354,53 @@ def test_expense_account_link_ignores_non_expense_accounts(conn, client_id, tmp_
     qb.store_import(conn, tmp_path, client_id, "qb.iif", FIXTURE.read_bytes())
 
     with pytest.raises(ValidationError, match="imported lists"):
-        qb.set_expense_account_link(conn, tmp_path, client_id, expense, "Chequing")
+        qb.set_entity_link(conn, tmp_path, client_id, "expense_account", expense, "Chequing")
+
+
+def test_account_vendor_and_customer_links_use_their_own_imported_lists(conn, client_id, tmp_path):
+    qb.store_import(conn, tmp_path, client_id, "qb.iif", FIXTURE.read_bytes())
+    account = clients_service.create_account(conn, client_id, "TD Chequing", "Bank", "CAD", "1234")
+    vendor = vendors_service.create_vendor(conn, client_id, "Amazon")
+    customer = customers_service.create_customer(conn, client_id, "Acme")
+
+    assert [a["name"] for a in qb.imported_entities(conn, tmp_path, client_id, "account")] == ["Chequing"]
+    assert "Amazon" in {v["name"] for v in qb.imported_entities(conn, tmp_path, client_id, "vendor")}
+    assert "Acme Customer" in {c["name"] for c in qb.imported_entities(conn, tmp_path, client_id, "customer")}
+
+    qb.set_entity_link(conn, tmp_path, client_id, "account", account, "Chequing")
+    qb.set_entity_link(conn, tmp_path, client_id, "vendor", vendor, "Amazon")
+    qb.set_entity_link(conn, tmp_path, client_id, "customer", customer, "Acme Customer")
+    assert qb.entity_links(conn, client_id, "account") == {account: "Chequing"}
+    assert qb.entity_links(conn, client_id, "vendor") == {vendor: "Amazon"}
+    assert qb.entity_links(conn, client_id, "customer") == {customer: "Acme Customer"}
+
+    with pytest.raises(ValidationError, match="imported lists"):
+        qb.set_entity_link(conn, tmp_path, client_id, "account", account, "Sales")
+    with pytest.raises(ValidationError, match="imported lists"):
+        qb.set_entity_link(conn, tmp_path, client_id, "customer", customer, "Chequing")
+
+
+def test_unlinked_entities_lists_records_the_statement_uses(conn, client_id, tmp_path):
+    qb.store_import(conn, tmp_path, client_id, "qb.iif", FIXTURE.read_bytes())
+    office = clients_service.create_expense_account(conn, client_id, "Supplies")
+    vendor = vendors_service.create_vendor(conn, client_id, "Amazon", office)
+    customer = customers_service.create_customer(conn, client_id, "Acme Customer")
+    statement_id = _add_statement(
+        conn, client_id, clients_service.create_account(conn, client_id, "Chequing", "Bank", "CAD", "7888"),
+        [
+            {"description": "AMAZON", "vendor_id": vendor, "expense_id": office},
+            {"description": "PAYMENT", "txn_type": "receivable", "customer_id": customer},
+        ],
+    )
+    names = {(m["label"], m["name"]) for m in qb.unlinked_entities(conn, client_id, statement_id)}
+    assert names == {
+        ("Account", "Chequing"),
+        ("Vendor", "Amazon"),
+        ("Expense account", "Supplies"),
+        ("Customer", "Acme Customer"),
+    }
+
+    qb.set_entity_link(conn, tmp_path, client_id, "vendor", vendor, "Amazon")
+    qb.set_entity_link(conn, tmp_path, client_id, "customer", customer, "Acme Customer")
+    names = {m["name"] for m in qb.unlinked_entities(conn, client_id, statement_id)}
+    assert names == {"Chequing", "Supplies"}

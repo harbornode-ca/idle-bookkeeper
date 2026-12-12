@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_qb.html" import qb_link_cell, qb_link_field %}
 
 {% block title %}Customers - {{ client.name }}{% endblock %}
 
@@ -28,6 +29,7 @@
     <thead>
         <tr>
             <th>Name</th>
+            <th>QuickBooks customer</th>
             <th>Status</th>
             <th class="actions"></th>
         </tr>
@@ -36,6 +38,7 @@
         {% for customer in customers %}
         <tr>
             <td><a href="/clients/{{ client.id }}/customers/{{ customer.id }}">{{ customer.name }}</a></td>
+            <td>{{ qb_link_cell(customer.id, qb_links) }}</td>
             <td>{% if customer.archived %}Archived{% else %}Active{% endif %}</td>
             <td class="actions">
                 <form method="post" action="/clients/{{ client.id }}/customers/{{ customer.id }}/{{ 'restore' if customer.archived else 'archive' }}">
@@ -83,6 +86,7 @@
             <label>Name
                 <input name="name" value="{{ customer.name }}" required maxlength="120">
             </label>
+            {{ qb_link_field("customer", customer.id, qb_links, qb_options, qb_imported) }}
             <footer class="dialog-actions">
                 <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
                 <button type="submit">Save customer</button>

@@ -1,0 +1,17 @@
+{% macro qb_link_cell(entity_id, qb_links) -%}
+{% if qb_links.get(entity_id) %}{{ qb_links[entity_id] }}{% else %}<span class="qb-unlinked">Not linked</span>{% endif %}
+{%- endmacro %}
+
+{% macro qb_link_field(label, entity_id, qb_links, qb_options, qb_imported) -%}
+<label>QuickBooks {{ label }}
+    <select name="qb_name">
+        <option value="">None</option>
+        {% for qb_name in qb_options[entity_id] %}
+        <option value="{{ qb_name }}" {% if qb_name == qb_links.get(entity_id) %}selected{% endif %}>{{ qb_name }}</option>
+        {% endfor %}
+    </select>
+</label>
+{% if not qb_imported %}
+<small>Import a QuickBooks file on the QuickBooks page to choose one.</small>
+{% endif %}
+{%- endmacro %}

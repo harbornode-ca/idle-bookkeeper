@@ -440,3 +440,10 @@ def test_bulk_assign_from_account_on_payments(http):
         follow_redirects=False,
     )
     assert response.status_code == 400
+
+
+def test_export_section_lists_records_not_linked_to_quickbooks(http):
+    text = http.get("/clients/1/statements/1/review").text
+
+    assert "Not linked to QuickBooks. Link these before exporting IIF:" in text
+    assert "<li>Account: Chequing</li>" in text

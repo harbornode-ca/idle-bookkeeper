@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_qb.html" import qb_link_cell, qb_link_field %}
 
 {% block title %}Vendors - {{ client.name }}{% endblock %}
 
@@ -43,6 +44,7 @@
         <tr>
             <th>Name</th>
             <th>Default expense account</th>
+            <th>QuickBooks vendor</th>
             <th>Status</th>
             <th class="actions"></th>
         </tr>
@@ -52,6 +54,7 @@
         <tr>
             <td><a href="/clients/{{ client.id }}/vendors/{{ vendor.id }}">{{ vendor.name }}</a></td>
             <td>{{ vendor.default_expense_account_name or "None" }}</td>
+            <td>{{ qb_link_cell(vendor.id, qb_links) }}</td>
             <td>{% if vendor.archived %}Archived{% else %}Active{% endif %}</td>
             <td class="actions">
                 <form method="post" action="/clients/{{ client.id }}/vendors/{{ vendor.id }}/{{ 'restore' if vendor.archived else 'archive' }}">
@@ -95,6 +98,7 @@
         <form method="post" action="/clients/{{ client.id }}/vendors/{{ vendor.id }}">
             <input type="hidden" name="show_archived" value="{{ '1' if show_archived else '' }}">
             {{ vendor_fields(vendor, expense_accounts) }}
+            {{ qb_link_field("vendor", vendor.id, qb_links, qb_options, qb_imported) }}
             <footer class="dialog-actions">
                 <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
                 <button type="submit">Save vendor</button>

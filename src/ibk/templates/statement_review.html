@@ -213,6 +213,14 @@
     <form method="post" action="/clients/{{ client.id }}/statements/{{ statement.id }}/export">
         <button type="submit">Export CSV</button>
     </form>
+    {% if qb_unlinked %}
+    <p class="error">Not linked to QuickBooks. Link these before exporting IIF:</p>
+    <ul>
+        {% for item in qb_unlinked %}
+        <li>{{ item.label }}: {{ item.name }}</li>
+        {% endfor %}
+    </ul>
+    {% endif %}
     <form method="post" action="/clients/{{ client.id }}/quickbooks/exports/{{ statement.id }}">
         <button type="submit" class="secondary outline">Export IIF for QuickBooks</button>
     </form>

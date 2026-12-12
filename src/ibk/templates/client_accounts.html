@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_qb.html" import qb_link_cell, qb_link_field %}
 
 {% macro account_fields(acc, account_types, date_input_formats) %}
 <div class="grid">
@@ -59,6 +60,7 @@
             <strong>Name:</strong> {{ account.name }}
             - <strong>Type:</strong> {{ account.account_type }}
             - <strong>Currency:</strong> {{ account.currency }}
+            - <strong>QuickBooks:</strong> {{ qb_link_cell(account.id, qb_links) }}
         </p>
         <div class="account-line account-status-line">
             <span>
@@ -107,6 +109,7 @@
         <form method="post" action="/clients/{{ client.id }}/accounts/{{ account.id }}">
             <input type="hidden" name="show_archived" value="{{ '1' if show_archived else '' }}">
             {{ account_fields(account, account_types, date_input_formats) }}
+            {{ qb_link_field("account", account.id, qb_links, qb_options, qb_imported) }}
             <footer class="dialog-actions">
                 <button type="button" class="secondary outline" data-close-dialog>Cancel</button>
                 <button type="submit">Save account</button>

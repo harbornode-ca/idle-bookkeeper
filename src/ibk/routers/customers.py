@@ -10,6 +10,7 @@ from ibk.deps import get_db
 from ibk.services import clients as clients_service
 from ibk.services import customers as service
 from ibk.services.clients import ValidationError
+from ibk.services.quickbooks import quickbooks as qb
 from ibk.templating import templates
 
 router = APIRouter(prefix="/clients/{client_id}/customers")
@@ -27,17 +28,24 @@ def _render_list(
     status: int = 200,
 ) -> Response:
     client = clients_service.get_client(conn, client_id)
+    customers = service.list_customers(conn, client_id, include_archived=show_archived)
+    qb_view = qb.link_view(
+        conn, request.app.state.config.upload_dir, client_id, "customer", [c.id for c in customers]
+    )
     return templates.TemplateResponse(
         request,
         "customers_list.html",
         {
             "client": client,
-            "customers": service.list_customers(conn, client_id, include_archived=show_archived),
+            "customers": customers,
             "show_archived": show_archived,
             "archived_count": clients_service.count_archived(conn, "customers", client_id),
             "add_form": form or {"name": ""},
             "error": error,
             "error_dialog": error_dialog,
+            "qb_links": qb_view["links"],
+            "qb_options": qb_view["options"],
+            "qb_imported": qb_view["imported"],
         },
         status_code=status,
     )
@@ -114,11 +122,15 @@ def update_customer(
     client_id: int,
     customer_id: int,
     name: str = Form(""),
+    qb_name: str = Form(""),
     show_archived: str = Form(""),
     conn: sqlite3.Connection = Depends(get_db),
 ) -> Response:
+    upload_dir = request.app.state.config.upload_dir
     try:
+        qb.check_entity_link(conn, upload_dir, client_id, "customer", customer_id, qb_name)
         service.update_customer(conn, client_id, customer_id, name)
+        qb.set_entity_link(conn, upload_dir, client_id, "customer", customer_id, qb_name)
     except ValidationError as exc:
         return _render_list(
             request,

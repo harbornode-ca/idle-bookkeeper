@@ -10,6 +10,7 @@ from ibk.config import Config
 from ibk.db import connect, migrate
 from ibk.services import clients as clients_service
 from ibk.services import exports as exports_service
+from ibk.services.quickbooks import quickbooks as qb_service
 from ibk.services import statements as statements_service
 from ibk.services import taxes as taxes_service
 from ibk.services import vendors as vendors_service
@@ -323,3 +324,16 @@ def test_export_route_downloads_csv_and_records_history(http):
 
 def test_download_missing_export_is_not_found(http):
     assert http.get("/clients/1/statements/exports/999/download").status_code == 404
+
+
+def test_csv_export_works_without_quickbooks_links(conn, upload_dir, setup):
+    client_id, vendor, office = setup
+    statement_id = add_statement(conn, client_id, "Bank", [
+        {"description": "AMZN MKTP", "amount": 2599, "vendor_id": vendor, "expense_id": office},
+    ])
+    assert qb_service.unlinked_entities(conn, client_id, statement_id)
+
+    record = exports_service.create_export(conn, upload_dir, client_id, statement_id, "YYYY-MM-DD")
+
+    rows = read_csv(exports_service.export_path(upload_dir, record))
+    assert rows[1][2] == "Amazon" and rows[1][3] == "Office expenses"

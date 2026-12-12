@@ -99,18 +99,26 @@ def render_accounts(
     form: dict[str, str] | None = None,
     status: int = 200,
 ) -> Response:
+    accounts = service.list_accounts(conn, client_id, include_archived=show_archived)
+    qb_view = qb.link_view(
+        conn, request.app.state.config.upload_dir, client_id, "account",
+        [a.id for a in accounts],
+    )
     return templates.TemplateResponse(
         request,
         "client_accounts.html",
         {
             "client": service.get_client(conn, client_id),
-            "accounts": service.list_accounts(conn, client_id, include_archived=show_archived),
+            "accounts": accounts,
             "show_archived": show_archived,
             "archived_count": service.count_archived(conn, "accounts", client_id),
             "account_types": service.ACCOUNT_TYPES,
             "date_input_formats": service.DATE_INPUT_FORMATS,
             "error": error,
             "error_dialog": error_dialog,
+            "qb_links": qb_view["links"],
+            "qb_options": qb_view["options"],
+            "qb_imported": qb_view["imported"],
             "add_form": form or {
                 "name": "",
                 "account_type": "Bank",
@@ -134,19 +142,13 @@ def render_expense_accounts(
     form: dict[str, str] | None = None,
     status: int = 200,
 ) -> Response:
-    upload_dir = request.app.state.config.upload_dir
     expense_accounts = service.list_expense_accounts(
         conn, client_id, include_archived=show_archived
     )
-    imported_names = [a["name"] for a in qb.imported_expense_accounts(conn, upload_dir, client_id)]
-    qb_links = qb.expense_account_links(conn, client_id)
-    qb_options = {}
-    for expense in expense_accounts:
-        current = qb_links.get(expense.id)
-        options = list(imported_names)
-        if current and current.lower() not in {n.lower() for n in imported_names}:
-            options.append(current)
-        qb_options[expense.id] = sorted(options, key=str.lower)
+    qb_view = qb.link_view(
+        conn, request.app.state.config.upload_dir, client_id, "expense_account",
+        [e.id for e in expense_accounts],
+    )
     return templates.TemplateResponse(
         request,
         "client_expense_accounts.html",
@@ -158,9 +160,9 @@ def render_expense_accounts(
             "error": error,
             "error_dialog": error_dialog,
             "add_form": form or {"name": ""},
-            "qb_links": qb_links,
-            "qb_options": qb_options,
-            "qb_imported": bool(imported_names),
+            "qb_links": qb_view["links"],
+            "qb_options": qb_view["options"],
+            "qb_imported": qb_view["imported"],
         },
         status_code=status,
     )
@@ -401,13 +403,17 @@ def update_account(
     currency: str = Form("CAD"),
     last4: str = Form(""),
     date_input_format: str = Form("auto"),
+    qb_name: str = Form(""),
     show_archived: str = Form(""),
     conn: sqlite3.Connection = Depends(get_db),
 ) -> Response:
+    upload_dir = request.app.state.config.upload_dir
     try:
+        qb.check_entity_link(conn, upload_dir, client_id, "account", account_id, qb_name)
         service.update_account(
             conn, client_id, account_id, name, account_type, currency, last4, date_input_format
         )
+        qb.set_entity_link(conn, upload_dir, client_id, "account", account_id, qb_name)
     except ValidationError as exc:
         return render_accounts(
             request,
@@ -505,9 +511,9 @@ def update_expense_account(
 ) -> Response:
     upload_dir = request.app.state.config.upload_dir
     try:
-        qb.check_expense_account_link(conn, upload_dir, client_id, expense_account_id, qb_name)
+        qb.check_entity_link(conn, upload_dir, client_id, "expense_account", expense_account_id, qb_name)
         service.update_expense_account(conn, client_id, expense_account_id, name)
-        qb.set_expense_account_link(conn, upload_dir, client_id, expense_account_id, qb_name)
+        qb.set_entity_link(conn, upload_dir, client_id, "expense_account", expense_account_id, qb_name)
     except ValidationError as exc:
         return render_expense_accounts(
             request,

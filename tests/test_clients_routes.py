@@ -229,3 +229,65 @@ def test_expense_edit_rejects_unimported_quickbooks_account(client):
     assert '<dialog id="edit-expense-1" open>' in response.text
     assert "imported lists" in response.text
     assert "Advertising" in client.get("/clients/1/expense-accounts").text
+
+
+
+def test_accounts_vendors_and_customers_show_quickbooks_flags(client):
+    create_client(client)
+    client.post("/clients/1/accounts", data={"name": "TD Chequing", "account_type": "Bank", "currency": "CAD", "last4": "1234"})
+    client.post("/clients/1/vendors", data={"name": "Amazon", "default_expense_account_id": ""})
+    client.post("/clients/1/customers", data={"name": "Acme Customer"})
+
+    assert '<span class="qb-unlinked">Not linked</span>' in client.get("/clients/1/accounts").text
+    assert "QuickBooks vendor</th>" in client.get("/clients/1/vendors").text
+    assert "QuickBooks customer</th>" in client.get("/clients/1/customers").text
+    assert '<span class="qb-unlinked">Not linked</span>' in client.get("/clients/1/vendors").text
+    assert '<span class="qb-unlinked">Not linked</span>' in client.get("/clients/1/customers").text
+
+
+def test_account_vendor_and_customer_edit_sets_quickbooks_link(client):
+    create_client(client)
+    client.post("/clients/1/accounts", data={"name": "TD Chequing", "account_type": "Bank", "currency": "CAD", "last4": "1234"})
+    client.post("/clients/1/vendors", data={"name": "Amazon", "default_expense_account_id": ""})
+    client.post("/clients/1/customers", data={"name": "Acme Customer"})
+    import_qb_lists(client)
+
+    assert 'value="Chequing"' in client.get("/clients/1/accounts").text
+    assert 'value="Amazon"' in client.get("/clients/1/vendors").text
+    assert 'value="Acme Customer"' in client.get("/clients/1/customers").text
+
+    client.post(
+        "/clients/1/accounts/1",
+        data={"name": "TD Chequing", "account_type": "Bank", "currency": "CAD", "last4": "1234", "qb_name": "Chequing"},
+        follow_redirects=False,
+    )
+    client.post(
+        "/clients/1/vendors/1",
+        data={"name": "Amazon", "default_expense_account_id": "", "qb_name": "Amazon"},
+        follow_redirects=False,
+    )
+    client.post(
+        "/clients/1/customers/1",
+        data={"name": "Acme Customer", "qb_name": "Acme Customer"},
+        follow_redirects=False,
+    )
+
+    accounts = client.get("/clients/1/accounts").text
+    assert "<strong>QuickBooks:</strong> Chequing" in accounts
+    assert "<td>Amazon</td>" in client.get("/clients/1/vendors").text
+    assert "<td>Acme Customer</td>" in client.get("/clients/1/customers").text
+
+
+def test_vendor_edit_rejects_quickbooks_name_not_imported(client):
+    create_client(client)
+    client.post("/clients/1/vendors", data={"name": "Amazon", "default_expense_account_id": ""})
+    import_qb_lists(client)
+
+    response = client.post(
+        "/clients/1/vendors/1",
+        data={"name": "Amazon", "default_expense_account_id": "", "qb_name": "Made Up Vendor"},
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 400
+    assert "imported lists" in response.text
